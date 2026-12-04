@@ -1,0 +1,372 @@
+# Plan: Terragrunt + OpenTofu
+
+Rebuilds the single root module (about 300 resources, one state per
+workspace) as OpenTofu modules that Terragrunt runs as units, with one state
+per unit. GitHub Actions plans and applies everything.
+
+## Starting point
+
+- **No environment is running.** There is no state to migrate. The code can
+  be restructured freely, and the review findings can be fixed while each
+  part is moved.
+- **Accounts:**
+  - `production` runs in its own AWS account.
+  - `staging` runs in its own AWS account.
+  - `developer` shares the staging account.
+  - Both accounts use the same region, set once in `root.hcl`.
+  - A new account later means a new account directory, with nothing else
+    changed.
+- **CI runs every plan and apply.** People apply by hand only once per
+  account, for the bootstrap.
+
+## Layout
+
+```text
+modules/                        OpenTofu modules, one per unit
+  account/ foundation/ network/ registry/ storage/ data/ edge/ compute/ release/
+  _shared/                      providers, common variables and locals, copied into every unit
+units/                          Terragrunt unit definitions: source module, dependencies, inputs
+live/
+  root.hcl                      backend, providers, state encryption, common inputs
+  staging-account/
+    account.hcl                 account ID, state bucket and key, CI role ARNs
+    account/terragrunt.hcl      per-account unit (bootstrap)
+    developer/  config.yaml  terragrunt.stack.hcl
+    staging/    config.yaml  terragrunt.stack.hcl
+  production-account/
+    account.hcl
+    account/terragrunt.hcl
+    production/ config.yaml  terragrunt.stack.hcl
+.tool-versions                  pins opentofu and terragrunt (CI and local)
+```
+
+- `config.yaml` stays the user-facing configuration, one file per
+  environment. Add input validation to it (review section 4.1) while the
+  modules are rewritten.
+- The environment and the account come from the path. There are no
+  workspaces.
+- The generated AWS provider sets `allowed_account_ids` from `account.hcl`.
+  A staging plan that runs with production credentials then fails before it
+  touches anything.
+
+## Units
+
+### Per account: `account`
+
+Resources that exist once per AWS account. Today they are per workspace, so
+two environments in one account would collide on them.
+
+- **State:** the S3 state bucket and the KMS key that encrypts the state.
+  - Bucket: versioning on, public access blocked, TLS-only policy.
+  - Key: key policy limited to the CI roles and the break-glass admin,
+    30-day deletion window.
+- **GitHub OIDC provider**, moved from `github_oidc.tf`. An account holds only
+  one.
+- **CI roles:** `plan` and `apply` (see *CI*).
+- **ECR registry scanning configuration** (`module.ecr_registry_config`): one
+  per account and region.
+- **Cost:** the Cost Explorer anomaly monitor and subscription (one service
+  monitor per account), and the account budget.
+- **Later:** the security baseline from S10 (CloudTrail, GuardDuty, Security
+  Hub, AWS Config, IAM Access Analyzer).
+
+### Per environment
+
+| Unit | Contents (today's files) | Depends on |
+| --- | --- | --- |
+| `foundation` | SNS topics (`sns.tf`), ACM certificates (`acm.tf`), WAF (`waf.tf`), SES (`ses.tf`), and the IAM roles other units use: CodeBuild, SSM automation, ECS task and task execution roles | none |
+| `network` | VPC (`vpc_network.tf`) and **all security groups** with their rules: ALB, backend, Varnish, data stores, EFS, CodeBuild | none |
+| `registry` | ECR repositories (`ecr.tf`) and the image push role (`github_oidc.tf`, already written) | foundation |
+| `storage` | S3 buckets (`s3.tf`) and EFS (`efs.tf`) | foundation, network |
+| `data` | Aurora or RDS, ElastiCache, OpenSearch, RabbitMQ | foundation, network |
+| `edge` | ALB, CloudFront, imgproxy Lambda, WAF association | foundation, network, storage, registry |
+| `compute` | ECS clusters and services, ASGs, CloudWatch alarms | foundation, network, storage, registry, edge, data |
+| `release` | CodeBuild, SSM release automation, EventBridge, SQS | foundation, network, storage, compute |
+
+```mermaid
+graph LR
+  account -.-> foundation
+  foundation --> registry
+  foundation --> storage
+  network --> storage
+  foundation --> data
+  network --> data
+  foundation --> edge
+  network --> edge
+  storage --> edge
+  registry --> edge
+  edge --> compute
+  data --> compute
+  storage --> compute
+  compute --> release
+  storage --> release
+```
+
+### Why these boundaries
+
+Today the files form one dependency cycle: `alb → s3 → codebuild → efs → ecs
+→ alb`, plus `alb ↔ cloudfront`, `ecr ↔ lambda`, and the data stores'
+security group rules pointing at the backend group. Each unit needs a clear
+place in a one-way order, so the cycle is removed at its source:
+
+- **The IAM roles move to `foundation`.** Bucket policies, the EFS policy and
+  the ECS services all point at roles that no longer depend on them.
+- **ECS uses roles from `foundation`**, not roles the ECS module creates
+  itself. This fixes a review finding: the EFS policy names the task
+  *execution* role, but ECS mounts EFS with the *task* role.
+- **All security groups move to `network`.** Rules that reference other
+  groups stay inside one unit, so `data` no longer depends on `compute` or
+  `edge`.
+- **ALB and CloudFront share `edge`,** so the origin secret
+  (`random_uuid.secret_header`) stays in one unit.
+- **The ECR policy builds the imgproxy Lambda ARN from its name.**
+- **`compute` depends on `data` for order only.** ECS reads the endpoints
+  from SSM parameters at runtime, and they must exist before the first task
+  starts.
+
+Each unit outputs only the values other units use: IDs, ARNs, names. It does
+not output whole module objects. No secret crosses units as an output. The
+data stores keep their credentials in Secrets Manager (S3), and `compute`
+gets only the secret ARNs.
+
+## Phases
+
+Each phase is one or more pull requests. CI must be green before the next one.
+
+### Phase 0: Tooling (1 PR)
+
+- `.tool-versions`: OpenTofu 1.11 or later and Terragrunt 1.x, the same
+  versions locally and in CI.
+- `.gitignore`: `.terragrunt-cache/`, `.terragrunt-stack/`, `*.tfstate*`,
+  plan files.
+- Commit the provider lock files, one per module, for `linux_amd64`,
+  `linux_arm64` and `darwin_arm64`.
+- pre-commit hooks:
+  - `tofu fmt`;
+  - `terragrunt hcl fmt`;
+  - tflint;
+  - Trivy or Checkov.
+- Pin every registry module to an exact version (B1). Use one AWS provider
+  version across all modules.
+
+### Phase 1: Shared code and account bootstrap (2 PRs)
+
+1. `modules/_shared` and `live/root.hcl`:
+   - backend;
+   - providers with `allowed_account_ids` and `default_tags`;
+   - state encryption;
+   - common inputs.
+2. `modules/account` with its unit for both accounts.
+
+Bootstrap each account once. An administrator runs it from a workstation,
+because the CI roles do not exist yet:
+
+1. Run `terragrunt run -- apply` in `live/<account>/account` with a local
+   backend. Use the `account` unit's own bootstrap switch, documented in its
+   README.
+2. Move that state into the new bucket: `terragrunt run -- init -migrate-state`.
+3. Copy the CI role ARNs from the outputs into `account.hcl`.
+
+From then on CI manages this unit too. The `account` state is not
+encrypted, because it cannot use the key it creates. It holds no secrets.
+
+### Phase 2: Environment units (one PR per unit, in dependency order)
+
+`foundation` → `network` → `registry` → `storage` → `data` → `edge` →
+`compute` → `release`.
+
+Each PR includes:
+
+- **The module**, moved from today's files. The review findings in that area
+  are fixed in the same PR:
+  - `foundation`: B6, B10, S6;
+  - `network`: S7;
+  - `registry`: S9;
+  - `storage`: B4, B7, R11, S5, S11;
+  - `data`: B9, S3, S11;
+  - `edge`: S1, S2, S4, S12, R9, R10, R13;
+  - `compute`: R1 to R6, R14, R18;
+  - `release`: B2, B8, S8.
+
+  B3 (workspaces) goes away with the workspaces. B11 and S14 are fixed in
+  phase 0, S13 in phase 3, B5 in phase 4.
+- **The unit file** with `mock_outputs` for its dependencies, so
+  `validate` and `plan` run before anything exists.
+- **`tofu test`** with mock providers in the module, covering:
+  - the main configuration switches (Aurora or RDS, managed services off,
+    multi-AZ);
+  - the invariants the review asked for (WAF attached, no public buckets,
+    alarms with dimensions).
+- **The unit added** to `live/staging-account/developer/terragrunt.stack.hcl`.
+
+The root `*.tf` files are deleted in the last PR of this phase, together
+with workspaces and `developer.config.yaml` at the root.
+
+### Phase 3: CI pipeline (1 to 2 PRs)
+
+Built alongside phase 1, so every phase 2 PR runs through it (see *CI*).
+
+### Phase 4: First deployment
+
+Per environment: `developer`, then `staging`, then `production`.
+
+1. Merge, so CI applies `account`, `foundation` and `registry`.
+2. Add the DNS records for the ACM certificates, and wait until they are
+   issued (B6). The `foundation` outputs list the records.
+3. Run the image workflow so the ECR repositories have images. The imgproxy
+   Lambda cannot be created without one (B5).
+4. Re-run the apply job. Terragrunt applies the remaining units in
+   dependency order.
+5. Smoke test: CloudFront domain, ALB health, ECS services stable, Varnish
+   hit ratio, an image through imgproxy.
+
+`production` gets the same steps, with a reviewer approving each apply.
+
+### Phase 5: Documentation
+
+Rewrite the README: architecture, prerequisites, bootstrap, the CI flow,
+adding an environment or account, cost per size. Move the `.tf_` files to
+`legacy/` or delete them.
+
+## CI
+
+GitHub Actions, with no stored AWS keys.
+
+### Roles per account
+
+Created by the `account` unit, assumed with GitHub OIDC.
+
+| Role | Trusted subject | Permissions |
+| --- | --- | --- |
+| `plan` | `repo:<org>/<repo>:pull_request` (staging account only) and `repo:<org>/<repo>:environment:<env>-plan` | `ReadOnlyAccess`; read and write on the state bucket's `*.tflock` objects; decrypt with the state key |
+| `apply` | `repo:<org>/<repo>:environment:<env>` for the environments in that account | permissions the units need (start from `AdministratorAccess`, narrow once stable); state bucket and key |
+
+The production account trusts no `pull_request` token. A plan can read
+everything in the state, so a pull request could print production secrets.
+Production plans run only in the `production-plan` environment, on the
+default branch.
+
+### Workflows
+
+| Trigger | Jobs |
+| --- | --- |
+| Pull request | `tofu fmt -check`, `terragrunt hcl fmt --check`, tflint, `tofu test` per module, Trivy config scan, `terragrunt run --all -- validate`, and `terragrunt run --all -- plan` for `developer` and `staging`, posted as a PR comment |
+| Merge to `module` | apply `developer`; if it succeeds, apply `staging` automatically; then plan `production` and apply it after a required reviewer approves |
+| Weekly schedule | `plan -detailed-exitcode` in every environment, which reports drift |
+
+- One concurrency group per environment, so two applies never overlap. The
+  S3 lock file guards the same thing at state level.
+- Applies run `terragrunt run --all --non-interactive -- apply`. The
+  production job shows the plan of the job before it. The reviewer approves
+  that plan.
+- Actions are pinned by commit SHA. Dependabot or Renovate updates the
+  actions, the module pins, the providers and `.tool-versions`.
+
+## `root.hcl` outline
+
+```hcl
+locals {
+  region      = "<region>" # one region for every account
+  account     = read_terragrunt_config(find_in_parent_folders("account.hcl")).locals
+  config_file = find_in_parent_folders("config.yaml")
+  environment = basename(dirname(local.config_file))
+  unit        = basename(get_terragrunt_dir())
+}
+
+generate "backend" {
+  path      = "backend.tf"
+  if_exists = "overwrite_terragrunt"
+  contents  = <<-EOF
+    terraform {
+      backend "s3" {
+        bucket       = "${local.account.state_bucket}"
+        key          = "${local.environment}/${local.unit}/tofu.tfstate"
+        region       = "${local.region}"
+        encrypt      = true
+        use_lockfile = true
+      }
+      encryption {
+        key_provider "aws_kms" "state" {
+          kms_key_id = "${local.account.state_kms_key_arn}"
+          region     = "${local.region}"
+          key_spec   = "AES_256"
+        }
+        method "aes_gcm" "state" {
+          keys = key_provider.aws_kms.state
+        }
+        state {
+          method   = method.aes_gcm.state
+          enforced = true
+        }
+        plan {
+          method   = method.aes_gcm.state
+          enforced = true
+        }
+      }
+    }
+  EOF
+}
+
+generate "providers" {
+  path      = "providers.tf"
+  if_exists = "overwrite_terragrunt"
+  contents  = templatefile("${get_repo_root()}/modules/_shared/providers.tf.tpl", {
+    region     = local.region
+    account_id = local.account.account_id
+  })
+}
+
+inputs = {
+  config_file = local.config_file
+  environment = local.environment
+}
+```
+
+`live/production-account/account.hcl`:
+
+```hcl
+locals {
+  account_id        = "<production account ID>"
+  state_bucket      = "<project>-tfstate-<production account ID>"
+  state_kms_key_arn = "<from the account unit outputs>"
+}
+```
+
+`live/staging-account/developer/terragrunt.stack.hcl`:
+
+```hcl
+unit "foundation" {
+  source = "../../../units/foundation"
+  path   = "foundation"
+}
+
+unit "network" {
+  source = "../../../units/network"
+  path   = "network"
+}
+
+# ...registry, storage, data, edge, compute, release
+```
+
+## Risks
+
+| Risk | Guard |
+| --- | --- |
+| An apply hits the wrong account | `allowed_account_ids` in the provider; one role per account, trusted only for that account's environments |
+| State secrets leak | Encrypted state; no `pull_request` trust in production; secrets in Secrets Manager rather than in outputs |
+| The KMS state key is deleted | 30-day deletion window; deletion denied in the key policy except for the break-glass admin; versioned state bucket |
+| Two environments in one account collide | Account-wide resources live in the `account` unit; names include the environment |
+| A bad change reaches `staging` without review | The `staging` job runs only after the `developer` apply and its smoke test pass; the pull request plan shows the `staging` changes before merge |
+| A unit's `mock_outputs` hide an error | Mocks only for `validate` and `plan`; the first real `apply` per environment runs in dependency order |
+| Terragrunt or OpenTofu changes behavior | Versions pinned in `.tool-versions`; updates come as their own PRs |
+
+## Decisions
+
+- `developer` runs in the staging account. `production` runs in its own
+  account.
+- Both accounts use the same region.
+- On merge, `staging` applies automatically after `developer`. `production`
+  waits for a reviewer.
+- No environment is running yet: no state migration.
+- CI runs every plan and apply. The only manual step is the account
+  bootstrap.
