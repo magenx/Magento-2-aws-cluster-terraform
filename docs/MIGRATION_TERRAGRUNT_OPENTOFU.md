@@ -133,21 +133,34 @@ gets only the secret ARNs.
 
 Each phase is one or more pull requests. CI must be green before the next one.
 
-### Phase 0: Tooling (1 PR)
+### Phase 0: Tooling (1 PR) — done
 
-- `.tool-versions`: OpenTofu 1.11 or later and Terragrunt 1.x, the same
-  versions locally and in CI.
-- `.gitignore`: `.terragrunt-cache/`, `.terragrunt-stack/`, `*.tfstate*`,
-  plan files.
-- Commit the provider lock files, one per module, for `linux_amd64`,
-  `linux_arm64` and `darwin_arm64`.
-- pre-commit hooks:
-  - `tofu fmt`;
-  - `terragrunt hcl fmt`;
-  - tflint;
-  - Trivy or Checkov.
-- Pin every registry module to an exact version (B1). Use one AWS provider
-  version across all modules.
+- `.tool-versions` pins OpenTofu 1.13.11, Terragrunt 1.2.4, Trivy 0.76.2 and
+  pre-commit 4.7.0, the same versions locally and in CI.
+- `.gitignore`: state, plan files, `.terraform/`, `.terragrunt-cache/`,
+  `.terragrunt-stack/`.
+- `.pre-commit-config.yaml`:
+  - hooks: `tofu fmt`, `terragrunt hcl fmt`, Trivy config scan (HIGH and
+    CRITICAL fail);
+  - the hooks call the pinned tools directly, so no hook code is
+    downloaded;
+  - Trivy cannot evaluate today's root: the configuration comes from the
+    YAML file and the workspace. It starts finding issues once the units
+    read `var.config_file` (phase 2).
+- `scripts/lock-providers.sh` writes the lock files for `linux_amd64`,
+  `linux_arm64` and `darwin_arm64`. Each module gets its lock file in
+  phase 2, from `tofu`.
+- Dependabot: registry modules, providers and GitHub Actions. It does not
+  read `.tool-versions`.
+- All `.tf` files formatted, whitespace only (B11).
+- The three unpinned modules are pinned: ECS 6.7.0 and S3 notification
+  5.8.1 (B1). `required_version = ">= 1.11.0"`. Init, validate and the
+  mocked test pass.
+- Not done:
+  - tflint: Homebrew dropped it after its license change, and its version
+    could not be checked from here;
+  - the AWS provider bump: it comes per module in phase 2, where each module
+    is rewritten anyway.
 
 ### Phase 1: Shared code and account bootstrap (2 PRs)
 
