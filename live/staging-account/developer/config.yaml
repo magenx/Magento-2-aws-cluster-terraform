@@ -473,36 +473,23 @@ asg:
       threshold: *availability_zone_total
       dimensions: "AutoScalingGroupName"
 
+# S3 buckets, <project>-<environment>-<role>-<account id>. force_destroy is
+# off by default; this development environment allows deleting full buckets.
 s3:
   bucket:
     media:
-      versioning: false
-      eventbridge: false
-      intelligent_tiering:
-        status: "Enabled"
-      lifecycle_rule:
-        status: "Disabled"
+      intelligent_tiering: true
+      force_destroy: true
     releases:
-      eventbridge: true
       versioning: true
-      intelligent_tiering:
-        status: "Disabled"
-      lifecycle_rule:
-        status: "Disabled"
+      eventbridge: true
+      force_destroy: true
     backup:
-      eventbridge: true
       versioning: true
-      intelligent_tiering:
-        status: "Disabled"
-      lifecycle_rule:
-        status: "Disabled"
+      force_destroy: true
     logs:
-      versioning: false
-      eventbridge: false
-      intelligent_tiering:
-        status: "Enabled"
-      lifecycle_rule:
-        status: "Enabled"
+      expire_days: 90
+      force_destroy: true
 
 efs:
   public:

@@ -285,7 +285,14 @@ Progress:
   (S9). The image push role uses the account's OIDC provider and trusts the
   `<environment>-images` GitHub environment, apart from the CI apply jobs.
   Registry scanning is set per account (`account` unit).
-- [ ] `storage`
+- [x] `storage`: buckets named `<name_prefix>-<role>-<account id>`, all
+  private and TLS-only (S5); no `force_destroy` unless `config.yaml` sets it
+  (S11); logs on SSE-S3 for ALB log delivery (B7); releases and backups on
+  the environment key; media in Intelligent-Tiering without archive tiers
+  (R11). The edge unit owns the media bucket policy, because only it knows
+  the distribution ARN. EFS encrypted, elastic throughput, IA lifecycle,
+  AWS Backup on, a policy for the backend *task* role and CodeBuild over TLS
+  (R4, S11). The bucket grants for the foundation roles are attached here.
 - [ ] `data`
 - [ ] `edge`
 - [ ] `compute`

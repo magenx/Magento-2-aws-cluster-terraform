@@ -12,6 +12,7 @@ updates:
       - /modules/foundation
       - /modules/network
       - /modules/registry
+      - /modules/storage
     schedule:
       interval: weekly
     target-branch: module
