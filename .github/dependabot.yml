@@ -16,6 +16,7 @@ updates:
       - /modules/data
       - /modules/edge
       - /modules/compute
+      - /modules/release
     schedule:
       interval: weekly
     target-branch: module

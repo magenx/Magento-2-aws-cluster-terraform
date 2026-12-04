@@ -37,3 +37,8 @@ unit "compute" {
   source = "../../../units/compute"
   path   = "compute"
 }
+
+unit "release" {
+  source = "../../../units/release"
+  path   = "release"
+}

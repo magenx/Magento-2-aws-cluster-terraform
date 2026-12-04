@@ -346,7 +346,20 @@ Progress:
   so the Service Connect proxy fits. Task count follows CPU; alarms carry
   ClusterName and ServiceName (R14). The foundation roles are now keyed by
   fleet (`ecs.fleet`), and `cron` uses the backend roles.
-- [ ] `release`
+- [x] `release`: an upload of `<key_prefix><name>.tar.gz` to the releases
+  bucket starts the CodeBuild project through EventBridge; the SSM
+  Automation document in between is gone, with its wrong target ARN (B8)
+  and its fixed name (R16). The buildspec ships with the module (B2): it
+  mounts the `public` and `releases` access points over TLS with IAM,
+  unpacks the archive to `releases/<name>`, renames a new `current` symlink
+  over the old one and redeploys the backend services, then keeps the
+  newest `keep_releases` (R17). Keys outside the prefix or with unsafe
+  characters are refused. Privileged mode stays, because the TLS and IAM
+  mount needs it; the events role may start this project only, and the
+  CodeBuild role may redeploy only the backend services (S8). Undeliverable
+  events go to an encrypted dead-letter queue with a policy for this rule
+  and an alarm (R16). Database upgrades (`setup:upgrade`) are not part of
+  the build: run them as a one-off task from the new release.
 
 ### Phase 3: CI pipeline (1 to 2 PRs)
 

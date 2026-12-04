@@ -275,6 +275,14 @@ efs:
     permissions: "750"
     read_only: true
 
+# Release deployment (release unit): uploading <key_prefix><name>.tar.gz to the
+# releases bucket unpacks it on EFS as releases/<name>, switches
+# public/current to it and redeploys the backend services.
+release:
+  key_prefix: ""
+  keep_releases: 5
+  build_timeout: 30
+
 # CloudFront (edge unit): pages go to Varnish uncached; static_paths are cached
 # from the ALB, media_paths from the media bucket.
 cloudfront:

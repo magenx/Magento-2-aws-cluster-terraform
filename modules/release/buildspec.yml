@@ -1,0 +1,40 @@
+# Deploys one release from the releases bucket to EFS. Started by EventBridge with RELEASE_FILE set to the object key.
+# Mounting EFS over TLS with IAM authorization needs efs-utils and a privileged build container.
+version: 0.2
+
+env:
+  shell: bash
+
+phases:
+  install:
+    commands:
+      - dnf install -y -q amazon-efs-utils
+  pre_build:
+    commands:
+      - RELEASE_NAME="$(basename "$RELEASE_FILE" .tar.gz)"
+      - |
+        if [[ ! "$RELEASE_FILE" =~ ^${KEY_PREFIX}[A-Za-z0-9._-]+\.tar\.gz$ || ! "$RELEASE_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+          echo "Refusing release key: $RELEASE_FILE"; exit 1
+        fi
+      - mkdir -p "$APP_ROOT/public" "$APP_ROOT/releases"
+      - mount -t efs -o tls,iam,accesspoint="$PUBLIC_ACCESS_POINT" "$EFS_ID:/" "$APP_ROOT/public"
+      - mount -t efs -o tls,iam,accesspoint="$RELEASES_ACCESS_POINT" "$EFS_ID:/" "$APP_ROOT/releases"
+  build:
+    commands:
+      - test ! -e "$APP_ROOT/releases/$RELEASE_NAME" || { echo "Release $RELEASE_NAME exists"; exit 1; }
+      - aws s3 cp --only-show-errors "s3://$RELEASE_BUCKET/$RELEASE_FILE" /tmp/release.tar.gz
+      - mkdir "$APP_ROOT/releases/.$RELEASE_NAME"
+      - tar -xzf /tmp/release.tar.gz --no-same-owner -C "$APP_ROOT/releases/.$RELEASE_NAME"
+      - mv -T "$APP_ROOT/releases/.$RELEASE_NAME" "$APP_ROOT/releases/$RELEASE_NAME"
+      # Atomic switch: a new symlink renamed over the old one.
+      - ln -sfn "$APP_ROOT/releases/$RELEASE_NAME" "$APP_ROOT/public/.current"
+      - mv -T "$APP_ROOT/public/.current" "$APP_ROOT/public/current"
+      - |
+        for SERVICE in $REDEPLOY_SERVICES; do
+          aws ecs update-service --cluster "$CLUSTER" --service "$SERVICE" --force-new-deployment --query service.serviceName --output text
+        done
+  post_build:
+    commands:
+      - |
+        cd "$APP_ROOT/releases" && ls -1dt -- */ | sed 's#/$##' | grep -vx -- "$(basename "$(readlink "$APP_ROOT/public/current")")" | tail -n +"$KEEP_RELEASES" | xargs -r rm -rf --
+      - umount "$APP_ROOT/public" "$APP_ROOT/releases" || true
