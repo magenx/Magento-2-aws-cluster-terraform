@@ -135,51 +135,21 @@ mq:
     time_zone: "GMT"
   general_logs: true
 
+# Internal ALB behind CloudFront (edge unit). Requests for any alias go to
+# Varnish; other hosts get the fixed response. Host count alarms get the
+# target group dimension from the edge unit.
 alb:
   ssl_policy: "ELBSecurityPolicy-TLS13-1-2-Res-2021-06"
   enable_deletion_protection: false
-  target_type: "ip"
   health_check_path: "/health_check.php"
   fixed_response:
     status_code: "418"
     message_body: "No targets are responding to this request"
-  metrics:
-    high_5xx_errors:
-      comparison_operator: "GreaterThanThreshold"
-      evaluation_periods: "2"
-      metric_name: "HTTPCode_Target_5XX_Count"
-      namespace: "AWS/ApplicationELB"
-      period: "120"
-      statistic: "Sum"
-      threshold: "50"
-      dimensions: "LoadBalancer"
-    high_target_response_time:
-      comparison_operator: "GreaterThanThreshold"
-      evaluation_periods: "3"
-      metric_name: "TargetResponseTime"
-      namespace: "AWS/ApplicationELB"
-      period: "120"
-      statistic: "Average"
-      threshold: "2.0"
-      dimensions: "LoadBalancer"
-    unhealthy_hosts:
-      comparison_operator: "LessThanThreshold"
-      evaluation_periods: "2"
-      metric_name: "HealthyHostCount"
-      namespace: "AWS/ApplicationELB"
-      period: "120"
-      statistic: "Average"
-      threshold: *availability_zone_total
-      dimensions: "LoadBalancer"
-    elb_5xx_errors:
-      comparison_operator: "GreaterThanThreshold"
-      evaluation_periods: "1"
-      metric_name: "HTTPCode_ELB_5XX_Count"
-      namespace: "AWS/ApplicationELB"
-      period: "60"
-      statistic: "Sum"
-      threshold: "5"
-      dimensions: "LoadBalancer"
+  alarms:
+    target_5xx: { metric_name: "HTTPCode_Target_5XX_Count", comparison_operator: "GreaterThanThreshold", statistic: "Sum", threshold: 50, period: 120, evaluation_periods: 2, treat_missing_data: "notBreaching" }
+    response_time: { metric_name: "TargetResponseTime", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 2.0, period: 120, evaluation_periods: 3 }
+    healthy_hosts: { metric_name: "HealthyHostCount", comparison_operator: "LessThanThreshold", statistic: "Minimum", threshold: 1, period: 120, evaluation_periods: 2 }
+    elb_5xx: { metric_name: "HTTPCode_ELB_5XX_Count", comparison_operator: "GreaterThanThreshold", statistic: "Sum", threshold: 5, period: 60, evaluation_periods: 1, treat_missing_data: "notBreaching" }
 
 # Container image repositories, <project>-<environment>/<name>. IMMUTABLE tags
 # and force_delete false are the defaults; this development environment
@@ -313,21 +283,23 @@ efs:
     permissions: "750"
     read_only: true
 
+# CloudFront (edge unit): pages go to Varnish uncached; static_paths are cached
+# from the ALB, media_paths from the media bucket.
 cloudfront:
-  staging: false
-  wait_for_deployment: false
-  http_version: "http2and3"
   price_class: "PriceClass_100"
-  origin_shield_enabled: true
-  origin_ssl_protocols: "TLSv1.2"
-  retain_on_delete: false
+  http_version: "http2and3"
   is_ipv6_enabled: true
-  minimum_protocol_version: "TLSv1.3_2025"
-  path_pattern: "/media/catalog/product/*"
-  failover_criteria_status_codes: [403, 404, 500, 503, 504]
-  create_monitoring_subscription: true
+  minimum_protocol_version: "TLSv1.3_2025" # TLS 1.3 only; TLSv1.2_2025 admits TLS 1.2 clients
+  origin_read_timeout: 60
+  origin_shield: false
+  wait_for_deployment: false
+  retain_on_delete: false
+  monitoring_subscription: false
+  static_paths: ["/static/*"]
+  media_paths: ["/media/*"]
 
 waf:
+  log_retention_days: 30
   restricted_countries: [CN, RU, IR, KP, SD, SY, CU]
   whitelist_ip:
     - "66.249.68.2/32"

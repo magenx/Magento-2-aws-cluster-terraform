@@ -270,7 +270,10 @@ Progress:
   the known-bad-inputs rule group added; SES v2 identity with DKIM and a
   configuration set; the SMTP user limited to the domain, its credentials in
   Secrets Manager (S6); ECS task and execution roles, CodeBuild and SSM
-  automation roles. The budget topic moved to the `account` unit.
+  automation roles. The budget topic moved to the `account` unit. The web
+  ACL also runs the SQL injection rule group and logs to
+  `aws-waf-logs-<name_prefix>` in us-east-1, with the authorization and
+  cookie headers redacted (S2).
 - [x] `network`: the `magenx/vpc` module, and all ten security groups with
   their rules in one place. The ALB admits only the CloudFront origin-facing
   prefix list; the data stores admit only the backend tasks (S7); RabbitMQ
@@ -313,7 +316,20 @@ Progress:
   `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`. The image
   entrypoints must read these instead of `AURORA_*` and the other old
   names, and connect to Valkey over TLS.
-- [ ] `edge`
+- [x] `edge`: internal ALB as a CloudFront VPC origin, reachable only
+  from the CloudFront origin-facing prefix list on 443, so the plain HTTP
+  listener and the shared secret header are gone. Invalid headers dropped,
+  access logs under `alb/` (B7), a host rule for every alias (R12), the
+  fixed response for anything else. CloudFront has the web ACL attached
+  (S2); the default behavior is not cached and passes every viewer header,
+  cookie and query string to Varnish (S1); `static_paths` are cached from
+  the ALB with only the Host header forwarded; `media_paths` are read from
+  the media bucket through origin access control, and this unit owns that
+  bucket policy (B4). HTTP viewers are redirected (R13) and responses carry
+  HSTS and the other security headers (S12). Country blocking stays in the
+  web ACL only. Alias records in Route 53 with `route53_zone_id`, or the
+  `dns_records` output to add by hand. The foundation certificates must be
+  issued before this unit is applied.
 - [ ] `compute`
 - [ ] `release`
 

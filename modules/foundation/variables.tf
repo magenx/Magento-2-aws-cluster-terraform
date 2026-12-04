@@ -37,12 +37,13 @@ variable "alert_topics" {
 }
 
 variable "waf" {
-  description = "CloudFront web ACL: blocked countries, allowed and blocked IPv4 ranges, requests per IP in 2 minutes."
+  description = "CloudFront web ACL: blocked countries, allowed and blocked IPv4 ranges, requests per IP in 2 minutes, log retention."
   type = object({
     restricted_countries = optional(list(string), [])
     whitelist_ip         = optional(list(string), [])
     blacklist_ip         = optional(list(string), [])
     rate_limit           = optional(number, 500)
+    log_retention_days   = optional(number, 30)
   })
   default = {}
 
@@ -57,6 +58,10 @@ variable "waf" {
   validation {
     condition     = var.waf.rate_limit >= 10 && var.waf.rate_limit <= 2000000000
     error_message = "rate_limit must be between 10 and 2000000000."
+  }
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.waf.log_retention_days)
+    error_message = "waf.log_retention_days must be a CloudWatch Logs retention value, for example 30."
   }
 }
 

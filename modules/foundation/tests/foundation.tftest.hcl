@@ -36,6 +36,12 @@ mock_provider "aws" {
   mock_resource "aws_wafv2_ip_set" {
     defaults = { arn = "arn:aws:wafv2:us-east-1:111111111111:global/ipset/mock/00000000-0000-0000-0000-000000000000" }
   }
+  mock_resource "aws_wafv2_web_acl" {
+    defaults = { arn = "arn:aws:wafv2:us-east-1:111111111111:global/webacl/mock/00000000-0000-0000-0000-000000000000" }
+  }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:us-east-1:111111111111:log-group:aws-waf-logs-mock" }
+  }
 }
 
 variables {
@@ -80,8 +86,12 @@ run "defaults" {
     error_message = "Without a hosted zone, no records and no wait for validation."
   }
   assert {
-    condition     = aws_wafv2_web_acl.cloudfront.scope == "CLOUDFRONT" && length(aws_wafv2_web_acl.cloudfront.rule) == 7
-    error_message = "Web ACL: two IP sets, countries, rate limit, three managed rule groups."
+    condition     = aws_wafv2_web_acl.cloudfront.scope == "CLOUDFRONT" && length(aws_wafv2_web_acl.cloudfront.rule) == 8
+    error_message = "Web ACL: two IP sets, countries, rate limit, four managed rule groups."
+  }
+  assert {
+    condition     = aws_cloudwatch_log_group.waf.name == "aws-waf-logs-magenx-cloud-developer" && length(aws_wafv2_web_acl_logging_configuration.cloudfront.redacted_fields) == 2
+    error_message = "S2: WAF logs to an aws-waf-logs- group with the authorization and cookie headers redacted."
   }
   assert {
     condition     = toset(keys(aws_iam_role.ecs_task)) == toset(["backend", "varnish"]) && aws_iam_role.ecs_task["backend"].name == "magenx-cloud-developer-backend-task"
@@ -132,7 +142,7 @@ run "us_east_1_with_zone_and_no_smtp" {
     error_message = "smtp_user = false creates no IAM user."
   }
   assert {
-    condition     = length(aws_wafv2_web_acl.cloudfront.rule) == 6
+    condition     = length(aws_wafv2_web_acl.cloudfront.rule) == 7
     error_message = "No country rule without restricted countries."
   }
 }

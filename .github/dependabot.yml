@@ -14,6 +14,7 @@ updates:
       - /modules/registry
       - /modules/storage
       - /modules/data
+      - /modules/edge
     schedule:
       interval: weekly
     target-branch: module

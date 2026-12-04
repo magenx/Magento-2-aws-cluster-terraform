@@ -3,6 +3,7 @@
 # # ---------------------------------------------------------------------------------------------------------------------#
 # CloudFront web ACL (us-east-1). The edge unit attaches it to the distribution (S1).
 # Rule order: allowed IPs, blocked IPs, blocked countries, rate limit per IP, AWS managed rules.
+# Logs go to CloudWatch in us-east-1, with the authorization and cookie headers redacted.
 # # ---------------------------------------------------------------------------------------------------------------------#
 locals {
   waf_ip_sets = {
@@ -13,6 +14,7 @@ locals {
     AWSManagedRulesCommonRuleSet          = 4
     AWSManagedRulesAmazonIpReputationList = 5
     AWSManagedRulesKnownBadInputsRuleSet  = 6
+    AWSManagedRulesSQLiRuleSet            = 7
   }
 }
 
@@ -131,5 +133,30 @@ resource "aws_wafv2_web_acl" "cloudfront" {
     cloudwatch_metrics_enabled = true
     metric_name                = "${local.name_prefix}-cloudfront"
     sampled_requests_enabled   = true
+  }
+}
+
+# The environment key is regional, so this us-east-1 log group keeps the default encryption.
+#trivy:ignore:AWS-0017
+resource "aws_cloudwatch_log_group" "waf" {
+  provider          = aws.us-east-1
+  name              = "aws-waf-logs-${local.name_prefix}"
+  retention_in_days = var.waf.log_retention_days
+}
+
+resource "aws_wafv2_web_acl_logging_configuration" "cloudfront" {
+  provider                = aws.us-east-1
+  resource_arn            = aws_wafv2_web_acl.cloudfront.arn
+  log_destination_configs = [aws_cloudwatch_log_group.waf.arn]
+
+  redacted_fields {
+    single_header {
+      name = "authorization"
+    }
+  }
+  redacted_fields {
+    single_header {
+      name = "cookie"
+    }
   }
 }

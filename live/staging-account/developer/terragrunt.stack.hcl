@@ -27,3 +27,8 @@ unit "data" {
   source = "../../../units/data"
   path   = "data"
 }
+
+unit "edge" {
+  source = "../../../units/edge"
+  path   = "edge"
+}

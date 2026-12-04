@@ -63,6 +63,8 @@ resource "aws_route53_record" "dkim" {
   ttl      = 1800
 }
 
+# One service user with one inline policy: a group would add a resource and no control.
+#trivy:ignore:AWS-0143
 resource "aws_iam_user" "smtp" {
   count = var.smtp_user ? 1 : 0
   name  = "${local.name_prefix}-ses-smtp"
