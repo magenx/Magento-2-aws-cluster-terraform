@@ -214,7 +214,7 @@ provider lock files. Run `terragrunt run -- plan` and
 `scripts/lock-providers.sh` with the pinned tools before the first
 bootstrap.
 
-### Phase 2: Environment units (one PR per unit, in dependency order)
+### Phase 2: Environment units (one PR per unit, in dependency order) — done
 
 `foundation` → `network` → `registry` → `storage` → `data` → `edge` →
 `compute` → `release`.
@@ -246,7 +246,9 @@ Each PR includes:
 - **The unit added** to `live/staging-account/developer/terragrunt.stack.hcl`.
 
 The root `*.tf` files are deleted in the last PR of this phase, together
-with workspaces and `developer.config.yaml` at the root.
+with workspaces and `developer.config.yaml` at the root. Done: the disabled
+`ssm_*.tf_` drafts went with them. Until phase 3 replaces it,
+`.github/workflows/main.yml` still validates the removed root module.
 
 Conventions, set by the first unit:
 

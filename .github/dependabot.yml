@@ -1,13 +1,11 @@
 # Weekly update proposals for the pinned registry modules, the providers and
-# the SHA-pinned GitHub Actions. Add each modules/<unit> directory to the
-# terraform entry as it is created (phase 2 of
-# docs/MIGRATION_TERRAGRUNT_OPENTOFU.md). Dependabot does not read
-# .tool-versions: update the tool versions there by hand.
+# the SHA-pinned GitHub Actions. Add each new modules/<unit> directory to the
+# terraform entry. Dependabot does not read .tool-versions: update the tool
+# versions there by hand.
 version: 2
 updates:
   - package-ecosystem: terraform
     directories:
-      - /
       - /modules/account
       - /modules/foundation
       - /modules/network

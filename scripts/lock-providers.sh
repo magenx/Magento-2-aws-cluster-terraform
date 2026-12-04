@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Writes .terraform.lock.hcl for the root module and for every module under
-# modules/, with provider hashes for each platform that runs OpenTofu here.
+# Writes .terraform.lock.hcl for every module under modules/, with provider
+# hashes for each platform that runs OpenTofu here.
 # Commit the lock files. Run again after changing a provider version.
 #
 # Usage: scripts/lock-providers.sh [directory...]
@@ -16,7 +16,7 @@ cd "$(git rev-parse --show-toplevel)"
 if (($#)); then
   dirs=("$@")
 else
-  dirs=(.)
+  dirs=()
   for dir in modules/*/; do
     dir="${dir%/}"
     [[ "$(basename "$dir")" == _* ]] && continue # shared snippets, not modules

@@ -1,7 +1,7 @@
 # The developer environment in the staging account. Settings: config.yaml next to this file.
 #   terragrunt stack generate             writes the units to .terragrunt-stack/
 #   terragrunt stack run -- plan          plans every unit in dependency order
-# Units are added here as they are written (phase 2 of docs/MIGRATION_TERRAGRUNT_OPENTOFU.md).
+# Units run in dependency order: foundation, network, registry, storage, data, edge, compute, release.
 
 unit "foundation" {
   source = "../../../units/foundation"

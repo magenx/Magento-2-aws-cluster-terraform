@@ -75,43 +75,20 @@ The idea was to create a full-fledged turnkey infrastructure, with deeper settin
 <br />
 
 # :rocket: Deployment into isolated VPC:
-- [x] Login to AWS Console
-- [x] Choose an AWS Region
-- [x] Start AWS CloudShell [fastest way to deploy and debug]
-- [x] Install Terraform:
+The infrastructure is a set of OpenTofu modules (`modules/`) that Terragrunt runs as units (`units/`), one state per
+unit, with the staging and production AWS accounts under `live/`. Tool versions are pinned in `.tool-versions`.
+
+- Account bootstrap, environments and safety checks: [live/README.md](live/README.md)
+- Settings of an environment: `live/<account>/<environment>/config.yaml`
+- Plan and migration status: [docs/MIGRATION_TERRAGRUNT_OPENTOFU.md](docs/MIGRATION_TERRAGRUNT_OPENTOFU.md)
+
 ```
-   sudo yum install -y yum-utils
-   sudo yum-config-manager --add-repo https://rpm.releases.hashicorp.com/AmazonLinux/hashicorp.repo
-   sudo yum -y install terraform
+  cd live/staging-account/developer
+  terragrunt stack run -- plan
 ```
-- [x] Create deployment directory:  
-```
-  sudo -i
-  cd /home
-  mkdir magento && cd magento
-```
-- [x] Clone repo:  
-> 
-```
-  git clone -b module https://github.com/magenx/Magento-2-aws-cluster-terraform.git .
-```
->  
-❗ Right after `terraform apply` you will receive email from amazon to approve resources    
-- [x] Create backend state.config with your s3 bucket
-- [x] Adjust your settings, edit your [cidr], [brand], [domain], [email]
-- [x] Define either [production] or [developer] environment config
-  
-❗ ```For production deployment make sure to enable deletion protection and backup retention```  
-   
-- [x] Run:
-```
-   terraform init -backend-config=./state.config
-   terraform workspace new developer
-   terraform plan -out developer.plan.out -no-color 2>&1 > developer.plan.out.txt
-   terraform apply
-```
-> to destroy infrastructure: ```terraform destroy```  
-> resources created outside of terraform must be deleted manually!
+
+❗ Before the first apply, fill in the placeholders (`account_id`, `region`) and, without a Route 53 hosted zone, add
+the certificate validation records from the foundation unit outputs and wait for the certificates to be issued.
 
 <br />
 
