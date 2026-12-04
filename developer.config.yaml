@@ -368,6 +368,16 @@ alb:
       threshold: "5"
       dimensions: "LoadBalancer"
 
+github:
+  # IAM role for a GitHub Actions workflow to push images to ECR with
+  # short-lived OIDC credentials (github_oidc.tf).
+  create: true
+  # An AWS account holds one GitHub OIDC provider: set false if it already exists.
+  create_oidc_provider: true
+  repository: "magenx/Magento-2-aws-cluster-terraform"
+  # Only jobs in this GitHub environment may push. Defaults to the workspace name.
+  environment: developer
+
 ecr:
   create: true
   repository_type: "private"

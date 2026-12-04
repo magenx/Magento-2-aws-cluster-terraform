@@ -125,7 +125,7 @@ module "ecs_service" {
         name      = secret
         valueFrom = "arn:aws:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter/${local.project}/${secret}"
       }]
-      readonly_root_filesystem               = true
+      readonlyRootFilesystem                 = true
       enable_cloudwatch_logging              = true
       create_cloudwatch_log_group            = true
       cloudwatch_log_group_name              = "/aws/ecs/${local.project}/${each.key}"
