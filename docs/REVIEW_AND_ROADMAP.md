@@ -158,7 +158,7 @@ Goal: a clean checkout reaches a successful `apply` in a fresh account, and CI i
 - [ ] **Supply chain (S9):** immutable ECR tags, Inspector enhanced scanning, SHA tags, image signing (optional).
 - [ ] **Account baseline (S10):** CloudTrail (org or account), GuardDuty (including ECS runtime monitoring), Security Hub with AWS Foundational and PCI DSS v4.0.1 standards, AWS Config, IAM Access Analyzer.
 - [ ] **Data protection (S11):** an AWS Backup plan for Aurora, EFS and S3 (backup and media), with a vault lock for production. Deletion protection and final snapshots for production. No `force_destroy` outside dev.
-- [ ] **imgproxy (S4):** signed URLs, reserved concurrency, debug headers off, `s3:GetObject` on media only.
+- [x] ~~**imgproxy (S4):** signed URLs, reserved concurrency, debug headers off, `s3:GetObject` on media only.~~ Dropped: imgproxy is removed (see the migration plan, *Decisions*).
 
 ### Phase 2: Make it work end to end (about 2 weeks)
 
@@ -168,7 +168,7 @@ Goal: a clean checkout reaches a successful `apply` in a fresh account, and CI i
 - [ ] **EFS (R4):** policy for the task role, access points per path, `transit_encryption` everywhere, elastic throughput, an IA lifecycle.
 - [ ] **Generated secrets list (R5, R6):** built from whichever database, cache, queue and search resources were created, so toggles cannot break tasks.
 - [ ] **Container sizing (R7, R8):** Varnish malloc at about 75% of memory, tmpfs for `/tmp` and `/run` in the backend, per-container cpu/memory taken from the YAML.
-- [ ] **Images path (R9, R10, R11):** Lambda permission (`lambda:InvokeFunctionUrl` and `lambda:InvokeFunction`, scoped to the distribution ARN), the AllViewerExceptHostHeader origin request policy, and media Intelligent-Tiering without the Archive tiers.
+- [ ] **Images path (R11):** media Intelligent-Tiering without the Archive tiers. R9 and R10 are dropped with imgproxy: CloudFront reads the media bucket directly through OAC.
 - [ ] **Hosts (R12, R13):** an ALB host rule for every alias, the HTTP to HTTPS redirect at CloudFront.
 - [ ] **Observability rewrite (R14):** per-resource alarms with real dimensions, wired ALB/ECS/Valkey/OpenSearch/Aurora alarms, composite alarms, a CloudWatch dashboard, Container Insights (enhanced observability), and a CloudWatch Synthetics canary for home → product → add to cart → checkout.
 - [ ] **Fleet updates (R15):** AMI from the SSM parameter `/aws/service/ecs/optimized-ami/amazon-linux-2023/arm64/recommended/image_id`, instance refresh with `scale_in_protected_instances = "Refresh"` and ECS draining, or move to Fargate or ECS Managed Instances (Phase 3).
@@ -178,7 +178,7 @@ Goal: a clean checkout reaches a successful `apply` in a fresh account, and CI i
 ### Phase 3: Modernize the architecture (3 to 6 weeks)
 
 - **Immutable releases (replaces R17).** Build Magento into the backend image in CI: GitHub Actions with OIDC → ECR, `composer install --no-dev`, `setup:di:compile`, `setup:static-content:deploy`. Deploy with ECS **native blue/green** or rolling with the circuit breaker. Remove code-on-EFS and the SSM/CodeBuild release chain.
-- **Media on S3, not EFS.** Use Magento's built-in remote storage driver (`--remote-storage-driver=aws-s3`), served through CloudFront OAC and imgproxy. EFS then shrinks to `var/` scratch, or goes away.
+- **Media on S3, not EFS.** Use Magento's built-in remote storage driver (`--remote-storage-driver=aws-s3`), served through CloudFront OAC. Image resizing stays in Magento, with a module for WebP conversion and compression, instead of imgproxy. EFS then shrinks to `var/` scratch, or goes away.
 - **Compute.** Pick one of these three, and remove two-clusters-per-service either way: (a) **Fargate Graviton**, with no ASG, AMI or instance refresh; (b) **ECS Managed Instances**, AWS-managed EC2 with ECS-style placement; (c) one EC2 capacity provider on Graviton4 (`c8g`/`m8g`) with `awsvpcTrunking`.
 - **Data tier aligned with the Magento 2.4.8+ support matrix.** Check the 2.4.9 matrix too.
   - Aurora MySQL on Graviton (`db.r8g`/`db.t4g`), or Aurora Serverless v2 with auto-pause for dev and staging, and an RDS Proxy.
@@ -214,7 +214,7 @@ Goal: a clean checkout reaches a successful `apply` in a fresh account, and CI i
 4. `fix(security): attach WAF, fix CloudFront cache behaviors` (S1, S2, R13)
 5. `fix(storage): bucket policies, log bucket SSE-S3, media tiering` (B4, B7, R11, S5)
 6. `fix(ecs): service connect, task SG egress/ingress, EFS task role, secrets list` (R1 to R6)
-7. `fix(images): lambda permission, origin request policy, S3 read, signed URLs` (R9, R10, S4)
+7. ~~`fix(images): lambda permission, origin request policy, S3 read, signed URLs` (R9, R10, S4)~~ Dropped with imgproxy.
 8. `feat(secrets): move credentials to Secrets Manager` (S3, S6)
 9. `fix(monitoring): rewrite alarms` (R14)
 10. `feat(magento): cron and consumer services` (R18)

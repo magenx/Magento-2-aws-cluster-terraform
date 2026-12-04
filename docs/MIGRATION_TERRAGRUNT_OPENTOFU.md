@@ -77,10 +77,10 @@ two environments in one account would collide on them.
 | --- | --- | --- |
 | `foundation` | SNS topics (`sns.tf`), ACM certificates (`acm.tf`), WAF (`waf.tf`), SES (`ses.tf`), and the IAM roles other units use: CodeBuild, SSM automation, ECS task and task execution roles | none |
 | `network` | VPC (`vpc_network.tf`) and **all security groups** with their rules: ALB, backend, Varnish, data stores, EFS, CodeBuild | none |
-| `registry` | ECR repositories (`ecr.tf`) and the image push role (`github_oidc.tf`, already written) | foundation |
+| `registry` | ECR repositories (`ecr.tf`, without imgproxy) and the image push role (`github_oidc.tf`, already written) | foundation |
 | `storage` | S3 buckets (`s3.tf`) and EFS (`efs.tf`) | foundation, network |
 | `data` | Aurora or RDS, ElastiCache, OpenSearch, RabbitMQ | foundation, network |
-| `edge` | ALB, CloudFront, imgproxy Lambda, WAF association | foundation, network, storage, registry |
+| `edge` | ALB, CloudFront (`/media/*` from the private media bucket through OAC), WAF association | foundation, network, storage |
 | `compute` | ECS clusters and services, ASGs, CloudWatch alarms | foundation, network, storage, registry, edge, data |
 | `release` | CodeBuild, SSM release automation, EventBridge, SQS | foundation, network, storage, compute |
 
@@ -95,7 +95,7 @@ graph LR
   foundation --> edge
   network --> edge
   storage --> edge
-  registry --> edge
+  registry --> compute
   edge --> compute
   data --> compute
   storage --> compute
@@ -120,7 +120,8 @@ place in a one-way order, so the cycle is removed at its source:
   `edge`.
 - **ALB and CloudFront share `edge`,** so the origin secret
   (`random_uuid.secret_header`) stays in one unit.
-- **The ECR policy builds the imgproxy Lambda ARN from its name.**
+- **imgproxy and its Lambda function go away** (see *Decisions*), and with
+  them the `ecr ↔ lambda` cycle.
 - **`compute` depends on `data` for order only.** ECS reads the endpoints
   from SSM parameters at runtime, and they must exist before the first task
   starts.
@@ -227,12 +228,13 @@ Each PR includes:
     `account` unit and no longer creates one;
   - `storage`: B4, B7, R11, S5, S11;
   - `data`: B9, S3, S11;
-  - `edge`: S1, S2, S4, S12, R9, R10, R13;
+  - `edge`: S1, S2, S12, R13; CloudFront serves `/media/*` from the media
+    bucket through OAC, with a long-TTL cache policy;
   - `compute`: R1 to R6, R14, R18;
   - `release`: B2, B8, S8.
 
-  B3 (workspaces) goes away with the workspaces. B11 and S14 are fixed in
-  phase 0, S13 in phase 3, B5 in phase 4.
+  B3 (workspaces) goes away with the workspaces, and B5, S4, R9 and R10
+  with imgproxy. B11 and S14 are fixed in phase 0, S13 in phase 3.
 - **The unit file** with `mock_outputs` for its dependencies, so
   `validate` and `plan` run before anything exists.
 - **`tofu test`** with mock providers in the module, covering:
@@ -256,12 +258,12 @@ Per environment: `developer`, then `staging`, then `production`.
 1. Merge, so CI applies `account`, `foundation` and `registry`.
 2. Add the DNS records for the ACM certificates, and wait until they are
    issued (B6). The `foundation` outputs list the records.
-3. Run the image workflow so the ECR repositories have images. The imgproxy
-   Lambda cannot be created without one (B5).
+3. Run the image workflow so the ECR repositories have images. The ECS
+   services start their tasks once the images exist.
 4. Re-run the apply job. Terragrunt applies the remaining units in
    dependency order.
 5. Smoke test: CloudFront domain, ALB health, ECS services stable, Varnish
-   hit ratio, an image through imgproxy.
+   hit ratio, a product image from `/media/` through CloudFront.
 
 `production` gets the same steps, with a reviewer approving each apply.
 
@@ -351,3 +353,8 @@ unit "network" {
 - No environment is running yet: no state migration.
 - CI runs every plan and apply. The only manual step is the account
   bootstrap.
+- No imgproxy Lambda function. Magento resizes the catalog images itself
+  (`view.xml`), and a Magento module converts and compresses them (WebP) when
+  they are created. CloudFront serves `/media/*` from the private S3 media
+  bucket through OAC. The module is outside this repository. The
+  infrastructure gives the ECS task role write access to the media bucket.
