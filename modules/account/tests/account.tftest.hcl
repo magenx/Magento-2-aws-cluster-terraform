@@ -115,6 +115,13 @@ run "staging_account" {
     error_message = "Plan role may write only the lock files."
   }
   assert {
+    condition = (
+      data.aws_iam_policy_document.ci_plan_secrets.statement[0].actions == toset(["secretsmanager:GetSecretValue"]) &&
+      one(data.aws_iam_policy_document.ci_plan_secrets.statement[1].condition).variable == "kms:ViaService"
+    )
+    error_message = "Plan role reads secret values through Secrets Manager only."
+  }
+  assert {
     condition     = length(aws_iam_openid_connect_provider.github) == 1 && length(data.aws_iam_openid_connect_provider.github) == 0
     error_message = "The OIDC provider is created by default."
   }

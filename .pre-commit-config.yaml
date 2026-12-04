@@ -18,6 +18,13 @@ repos:
         files: (^|/)(terragrunt|terragrunt\.stack|root|account|common)\.hcl$
         pass_filenames: false
 
+      - id: tflint
+        name: tflint (per module, .tflint.hcl)
+        entry: scripts/ci/check.sh lint
+        language: system
+        files: \.(tf|tofu)$|^\.tflint\.hcl$
+        pass_filenames: false
+
       - id: trivy-config
         name: trivy config (HIGH, CRITICAL)
         entry: >-

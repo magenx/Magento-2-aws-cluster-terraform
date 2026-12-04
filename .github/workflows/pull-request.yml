@@ -1,0 +1,114 @@
+# Pull requests to module: checks without AWS credentials, then a plan of every environment in the staging account
+# with the read-only plan role. The plan summary (one line per unit) goes to a pull request comment; the full plan
+# stays in the job log. Pull requests from forks and from Dependabot get no OIDC token, so they run the checks only.
+name: Pull request
+
+on:
+  pull_request:
+    branches:
+      - module
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        run: scripts/ci/install-tools.sh
+
+      - name: Format
+        run: scripts/ci/check.sh fmt
+
+      - name: TFLint
+        run: scripts/ci/check.sh lint
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # plugin download from GitHub releases
+
+      - name: Module tests
+        run: scripts/ci/check.sh test
+
+      - name: Trivy
+        run: scripts/ci/check.sh trivy
+
+      - name: ShellCheck
+        run: scripts/ci/check.sh shell
+
+  plan:
+    name: Plan ${{ matrix.environment }}
+    needs: checks
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The first environment of an account also plans the account unit.
+          - environment: developer
+            account_flag: --with-account
+          - environment: staging
+            account_flag: ""
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Find the environment
+        id: find
+        run: |
+          if dir=$(scripts/ci/environment-dir.sh "${{ matrix.environment }}"); then
+            echo "dir=$dir" >> "$GITHUB_OUTPUT"
+            echo "account=$(dirname "$dir")" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::${{ matrix.environment }} has no live/<account>/${{ matrix.environment }} directory yet: nothing to plan"
+          fi
+
+      - name: Install tools
+        if: steps.find.outputs.dir != ''
+        run: scripts/ci/install-tools.sh tofu terragrunt
+
+      - name: Sign in to AWS (plan role)
+        if: steps.find.outputs.dir != ''
+        run: scripts/ci/aws-login.sh "${{ steps.find.outputs.account }}" plan
+
+      - name: Plan
+        id: plan
+        if: steps.find.outputs.dir != ''
+        run: scripts/ci/run.sh "${{ matrix.environment }}" plan ${{ matrix.account_flag }}
+        env:
+          SUMMARY_FILE: ${{ runner.temp }}/plan.md
+
+      - name: Comment the plan summary
+        if: always() && steps.find.outputs.dir != '' && steps.plan.outcome != 'skipped'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MARKER: "<!-- opentofu-plan:${{ matrix.environment }} -->"
+          PR: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="$MARKER"$'\n'"$(head -c 60000 "$RUNNER_TEMP/plan.md")"$'\n\n'"Full plan: [job log]($RUN_URL)"
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            --jq "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$MARKER\")))][0].id // empty")
+          if [[ -n "$existing" ]]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$existing" -f body="$body" >/dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" >/dev/null
+          fi

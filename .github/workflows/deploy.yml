@@ -1,0 +1,187 @@
+# Merges to module: apply developer, smoke-test it, then apply staging the same way. production is planned with the
+# read-only role, and applied after a reviewer approves the production GitHub environment.
+# Each environment job runs in the GitHub environment its CI role trusts (see live/README.md). An environment
+# without a live/<account>/<environment> directory is skipped.
+name: Deploy
+
+on:
+  push:
+    branches:
+      - module
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time: applies never overlap, and a newer merge waits instead of cancelling an apply.
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  environments:
+    name: Environments
+    runs-on: ubuntu-latest
+    outputs:
+      developer: ${{ steps.find.outputs.developer }}
+      staging: ${{ steps.find.outputs.staging }}
+      production: ${{ steps.find.outputs.production }}
+      production_account: ${{ steps.find.outputs.production_account }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Find the environments
+        id: find
+        run: |
+          for environment in developer staging production; do
+            if scripts/ci/environment-dir.sh "$environment" >/dev/null; then
+              echo "$environment=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "$environment=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::$environment has no live/<account>/$environment directory yet: skipped"
+            fi
+          done
+          # The production account unit is applied even before the production environment exists.
+          [[ -f live/production-account/account/terragrunt.hcl ]] && echo "production_account=true" >> "$GITHUB_OUTPUT" || true
+
+  developer:
+    name: Apply developer
+    needs: environments
+    if: needs.environments.outputs.developer == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    environment: developer
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        run: scripts/ci/install-tools.sh tofu terragrunt
+
+      - name: Sign in to AWS (apply role)
+        run: scripts/ci/aws-login.sh live/staging-account apply
+        env:
+          AWS_SESSION_SECONDS: "14400"
+
+      - name: Apply the staging account and developer
+        run: scripts/ci/run.sh developer apply --with-account
+
+      - name: Smoke test
+        run: scripts/ci/smoke-test.sh developer
+
+  staging:
+    name: Apply staging
+    needs: [environments, developer]
+    if: ${{ !cancelled() && !failure() && needs.environments.outputs.staging == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        run: scripts/ci/install-tools.sh tofu terragrunt
+
+      - name: Find the account
+        id: find
+        run: echo "account=$(dirname "$(scripts/ci/environment-dir.sh staging)")" >> "$GITHUB_OUTPUT"
+
+      - name: Sign in to AWS (apply role)
+        run: scripts/ci/aws-login.sh "${{ steps.find.outputs.account }}" apply
+        env:
+          AWS_SESSION_SECONDS: "14400"
+
+      - name: Apply staging
+        run: scripts/ci/run.sh staging apply
+
+      - name: Smoke test
+        run: scripts/ci/smoke-test.sh staging
+
+  production-plan:
+    name: Plan production
+    needs: [environments, staging]
+    if: ${{ !cancelled() && !failure() && needs.environments.outputs.production_account == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: production-plan
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        run: scripts/ci/install-tools.sh tofu terragrunt
+
+      - name: Sign in to AWS (plan role)
+        run: scripts/ci/aws-login.sh live/production-account plan
+
+      # The reviewer of the production job approves this plan: it is in the job summary and the log.
+      - name: Plan the production account and production
+        id: plan
+        run: |
+          set +e
+          if [[ "${{ needs.environments.outputs.production }}" == true ]]; then
+            scripts/ci/run.sh production drift --with-account
+          else
+            scripts/ci/run.sh --account live/production-account drift
+          fi
+          code=$?
+          set -e
+          case "$code" in
+            0) echo "changes=false" >> "$GITHUB_OUTPUT" ;;
+            2) echo "changes=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$code" ;;
+          esac
+
+  production:
+    name: Apply production
+    needs: [environments, production-plan]
+    if: ${{ !cancelled() && !failure() && needs.production-plan.outputs.changes == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        run: scripts/ci/install-tools.sh tofu terragrunt
+
+      - name: Sign in to AWS (apply role)
+        run: scripts/ci/aws-login.sh live/production-account apply
+        env:
+          AWS_SESSION_SECONDS: "14400"
+
+      - name: Apply the production account and production
+        run: |
+          if [[ "${{ needs.environments.outputs.production }}" == true ]]; then
+            scripts/ci/run.sh production apply --with-account
+            scripts/ci/smoke-test.sh production
+          else
+            scripts/ci/run.sh --account live/production-account apply
+          fi

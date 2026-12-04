@@ -86,3 +86,20 @@ that names an environment. Only the branch rule keeps such a workflow out of
 Role ARNs follow from the names: `arn:aws:iam::<account_id>:role/<name>-ci-plan`
 and `arn:aws:iam::<account_id>:role/<name>-ci-apply`. The `account` unit also
 outputs them.
+
+## CI
+
+`.github/workflows/`, with the scripts in `scripts/ci/` (see the plan, phase 3):
+
+- `pull-request.yml`: checks, then plans of `developer` (with the staging
+  account unit) and `staging` with the plan role. The result line of each unit
+  goes to a pull request comment.
+- `deploy.yml`: on merge to `module`, applies the staging account, `developer`
+  and `staging` with smoke tests in between, then plans the production
+  account and `production` and applies them after a reviewer approves.
+- `drift.yml`: weekly `plan -detailed-exitcode` of everything; drift fails the
+  job.
+
+Run the same checks locally with `scripts/ci/check.sh` (tools from
+`.tool-versions`).
+

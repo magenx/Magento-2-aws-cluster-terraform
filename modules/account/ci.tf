@@ -3,7 +3,7 @@
 # # ---------------------------------------------------------------------------------------------------------------------#
 # GitHub Actions signs in with short-lived OIDC tokens: no AWS keys are stored in GitHub.
 #   plan role:  jobs in the GitHub environment "<environment>-plan", and pull requests if allow_pull_request_plans.
-#               Read-only, plus the state lock files and the state key.
+#               Read-only, plus the state lock files, the state key and the secret values the units manage.
 #   apply role: jobs in the GitHub environment "<environment>". Protect those environments in GitHub
 #               (deployment branch: module; required reviewers for production).
 # # ---------------------------------------------------------------------------------------------------------------------#
@@ -118,6 +118,32 @@ resource "aws_iam_role_policy" "ci_plan_state" {
   name   = "opentofu-state"
   role   = aws_iam_role.ci_plan.id
   policy = data.aws_iam_policy_document.ci_plan_state.json
+}
+
+# A plan refreshes the secret versions the environment units manage (database, cache, Magento keys, SMTP), and
+# ReadOnlyAccess cannot read secret values. Only through Secrets Manager: the role cannot decrypt anything else.
+data "aws_iam_policy_document" "ci_plan_secrets" {
+  statement {
+    sid       = "ReadManagedSecrets"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = ["arn:${local.partition}:secretsmanager:${local.region}:${local.account_id}:secret:*"]
+  }
+  statement {
+    sid       = "DecryptSecrets"
+    actions   = ["kms:Decrypt"]
+    resources = ["arn:${local.partition}:kms:${local.region}:${local.account_id}:key/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["secretsmanager.${local.region}.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "ci_plan_secrets" {
+  name   = "managed-secrets"
+  role   = aws_iam_role.ci_plan.id
+  policy = data.aws_iam_policy_document.ci_plan_secrets.json
 }
 
 resource "aws_iam_role" "ci_apply" {

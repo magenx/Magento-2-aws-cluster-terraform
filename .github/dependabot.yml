@@ -1,7 +1,7 @@
 # Weekly update proposals for the pinned registry modules, the providers and
 # the SHA-pinned GitHub Actions. Add each new modules/<unit> directory to the
-# terraform entry. Dependabot does not read .tool-versions: update the tool
-# versions there by hand.
+# terraform entry. Dependabot does not read .tool-versions or .tflint.hcl:
+# update the tool versions and the TFLint AWS ruleset there by hand.
 version: 2
 updates:
   - package-ecosystem: terraform

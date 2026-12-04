@@ -405,9 +405,41 @@ Still to change in the docker configuration repository:
 - Resized catalog images are written to S3 by Magento; run
   `catalog:images:resize` in the `magento` task after the first import.
 
-### Phase 3: CI pipeline (1 to 2 PRs)
+### Phase 3: CI pipeline (1 to 2 PRs) — done
 
-Built alongside phase 1, so every phase 2 PR runs through it (see *CI*).
+The workflows of *CI*, with the work in scripts that run the same way on a
+workstation:
+
+- `scripts/ci/install-tools.sh` installs the versions of `.tool-versions`
+  (OpenTofu, Terragrunt, Trivy, and TFLint 0.66.0, added now) from their
+  GitHub releases, each checked against its release checksum file. No
+  third-party action runs: only `actions/checkout`, pinned by SHA.
+- `scripts/ci/aws-login.sh` exchanges the job's OIDC token for the account's
+  `<name>-ci-plan` or `<name>-ci-apply` role with `aws sts
+  assume-role-with-web-identity`, and masks the credentials. The account
+  comes from `account.hcl` and the name and region from `common.hcl`.
+- `scripts/ci/check.sh` runs the checks that need no credentials: `tofu fmt`,
+  `terragrunt hcl fmt`, TFLint with the AWS ruleset (`.tflint.hcl`), `tofu
+  validate` and `tofu test` per module, Trivy (HIGH and CRITICAL fail),
+  ShellCheck. pre-commit gains the TFLint hook.
+- `scripts/ci/run.sh` plans, applies or checks drift of one environment
+  (`terragrunt run --all`), optionally with its account unit first, and
+  writes one result line per unit to the job summary.
+- `scripts/ci/smoke-test.sh` waits for the ECS services to be stable (the
+  gate) and requests the domain through CloudFront (a warning only before
+  the first release).
+- The plan role may now read secret values through Secrets Manager: a plan
+  refreshes the secret versions of `data` and `foundation`, which
+  `ReadOnlyAccess` cannot read.
+- The old `main.yml`, which validated the deleted root, is gone.
+
+Not checked from here: the workflows ran through actionlint and the scripts
+through ShellCheck, with a stand-in for Terragrunt, but no workflow has run
+on GitHub yet. Before the first run:
+
+- create the GitHub environments of `live/README.md`;
+- make `module` the default branch, or allow the default branch in the
+  `-plan` environments, because scheduled drift checks run on it.
 
 ### Phase 4: First deployment
 
@@ -453,17 +485,22 @@ default branch.
 
 | Trigger | Jobs |
 | --- | --- |
-| Pull request | `tofu fmt -check`, `terragrunt hcl fmt --check`, tflint, `tofu test` per module, Trivy config scan, `terragrunt run --all -- validate`, and `terragrunt run --all -- plan` for `developer` and `staging`, posted as a PR comment |
-| Merge to `module` | apply `developer`; if it succeeds, apply `staging` automatically; then plan `production` and apply it after a required reviewer approves |
-| Weekly schedule | `plan -detailed-exitcode` in every environment, which reports drift |
+| Pull request (`pull-request.yml`) | `tofu fmt -check`, `terragrunt hcl fmt --check`, TFLint, `tofu validate` and `tofu test` per module, Trivy config scan, ShellCheck; then `terragrunt run --all -- plan` for `developer` (with the staging account unit) and `staging`. One comment per environment holds the result line of each unit; the full plan stays in the job log. Forks and Dependabot get no OIDC token: checks only |
+| Merge to `module` (`deploy.yml`) | apply the staging account and `developer`, smoke test; then apply `staging`, smoke test; then plan the production account and `production`, and apply them after a required reviewer approves, only when the plan has changes |
+| Weekly schedule (`drift.yml`) | `plan -detailed-exitcode` in every environment and account unit; a job with drift fails, so GitHub notifies |
 
-- One concurrency group per environment, so two applies never overlap. The
-  S3 lock file guards the same thing at state level.
+- One concurrency group for the deploy workflow, so two applies never
+  overlap and a newer merge waits instead of cancelling an apply. The S3
+  lock file guards the same thing at state level; plans wait up to 10
+  minutes for it.
 - Applies run `terragrunt run --all --non-interactive -- apply`. The
-  production job shows the plan of the job before it. The reviewer approves
-  that plan.
-- Actions are pinned by commit SHA. Dependabot or Renovate updates the
-  actions, the module pins, the providers and `.tool-versions`.
+  production reviewer approves the plan of the job before; the apply job
+  plans again rather than applying saved plans, because a unit whose
+  dependencies are not applied yet is planned with mock outputs. A change
+  between the two shows in the apply log.
+- Actions are pinned by commit SHA. Dependabot updates the actions, the
+  module pins and the providers; `.tool-versions` and the TFLint ruleset in
+  `.tflint.hcl` are updated by hand.
 
 ## Terragrunt configuration
 

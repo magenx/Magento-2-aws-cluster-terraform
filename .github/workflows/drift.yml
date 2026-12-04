@@ -1,0 +1,66 @@
+# Weekly drift check: plan every environment and account unit with the read-only plan role and -detailed-exitcode.
+# A job fails when the state and AWS differ, so GitHub notifies; the job summary lists the units with changes.
+# Scheduled runs use the default branch, which must be allowed by the <environment>-plan GitHub environments.
+name: Drift
+
+on:
+  schedule:
+    - cron: "17 5 * * 1" # Mondays 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    name: Drift ${{ matrix.environment }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ${{ matrix.environment }}-plan
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - environment: developer
+            account: live/staging-account
+            account_flag: --with-account
+          - environment: staging
+            account: live/staging-account
+            account_flag: ""
+          - environment: production
+            account: live/production-account
+            account_flag: --with-account
+    steps:
+      - name: Checkout
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Find the environment
+        id: find
+        run: |
+          if scripts/ci/environment-dir.sh "${{ matrix.environment }}" >/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install tools
+        if: steps.find.outputs.exists == 'true' || matrix.account_flag != ''
+        run: scripts/ci/install-tools.sh tofu terragrunt
+
+      - name: Sign in to AWS (plan role)
+        if: steps.find.outputs.exists == 'true' || matrix.account_flag != ''
+        run: scripts/ci/aws-login.sh "${{ matrix.account }}" plan
+
+      - name: Plan with -detailed-exitcode
+        if: steps.find.outputs.exists == 'true' || matrix.account_flag != ''
+        run: |
+          if [[ "${{ steps.find.outputs.exists }}" == true ]]; then
+            scripts/ci/run.sh "${{ matrix.environment }}" drift ${{ matrix.account_flag }}
+          else
+            scripts/ci/run.sh --account "${{ matrix.account }}" drift
+          fi
