@@ -441,7 +441,10 @@ on GitHub yet. Before the first run:
 - make `module` the default branch, or allow the default branch in the
   `-plan` environments, because scheduled drift checks run on it.
 
-### Phase 4: First deployment
+### Phase 4: First deployment — not started
+
+Waits for the region and account IDs in `live/`, the account bootstraps,
+GitHub access for CI, and images in ECR (docker configuration repository).
 
 Per environment: `developer`, then `staging`, then `production`.
 
@@ -457,11 +460,19 @@ Per environment: `developer`, then `staging`, then `production`.
 
 `production` gets the same steps, with a reviewer approving each apply.
 
-### Phase 5: Documentation
+### Phase 5: Documentation — done
 
-Rewrite the README: architecture, prerequisites, bootstrap, the CI flow,
-adding an environment or account, cost per size. Move the `.tf_` files to
-`legacy/` or delete them.
+- The README describes the new setup: architecture (with a diagram),
+  repository layout and units, prerequisites, first deployment, releases,
+  the CI flow, adding an environment or an account, sizing and cost, and
+  security. The project introduction, contact and support sections stay.
+- Claims that no longer hold are gone: SSM documents, Parameter Store,
+  the CloudWatch agent, the imgproxy Lambda function, the PHP socket and
+  the old Infracost total.
+- Cost: the README lists the cost drivers per setting and the developer
+  values, and points to Infracost and the account budget. It states no
+  total, because none could be computed from here.
+- The `.tf_` drafts were deleted with the root configuration in phase 2.
 
 ## CI
 
