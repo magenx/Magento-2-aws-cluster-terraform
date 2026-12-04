@@ -7,7 +7,6 @@
 #   <service>-task       the ECS task role: what the application may call
 #   <service>-execution  the ECS task execution role: image pull, logs, secrets for the container definition
 #   codebuild            release builds (release unit)
-#   ssm-automation       the release automation document (release unit)
 # # ---------------------------------------------------------------------------------------------------------------------#
 locals {
   parameter_arn = "arn:${local.partition}:ssm:${local.region}:${local.account_id}:parameter${local.parameter_path}/*"
@@ -163,26 +162,4 @@ resource "aws_iam_role_policy" "codebuild" {
   name   = "logs-and-vpc"
   role   = aws_iam_role.codebuild.id
   policy = data.aws_iam_policy_document.codebuild.json
-}
-
-# ---- SSM automation ---------------------------------------------------------------------------------------------------
-data "aws_iam_policy_document" "ssm_automation_trust" {
-  statement {
-    actions = ["sts:AssumeRole"]
-    principals {
-      type        = "Service"
-      identifiers = ["ssm.amazonaws.com"]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "aws:SourceAccount"
-      values   = [local.account_id]
-    }
-  }
-}
-
-resource "aws_iam_role" "ssm_automation" {
-  name               = "${local.name_prefix}-ssm-automation"
-  description        = "${local.name_prefix}: release automation"
-  assume_role_policy = data.aws_iam_policy_document.ssm_automation_trust.json
 }

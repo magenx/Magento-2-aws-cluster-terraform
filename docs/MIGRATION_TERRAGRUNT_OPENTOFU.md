@@ -75,14 +75,14 @@ two environments in one account would collide on them.
 
 | Unit | Contents (today's files) | Depends on |
 | --- | --- | --- |
-| `foundation` | SNS topics (`sns.tf`), ACM certificates (`acm.tf`), WAF (`waf.tf`), SES (`ses.tf`), and the IAM roles other units use: CodeBuild, SSM automation, ECS task and task execution roles | none |
+| `foundation` | SNS topics (`sns.tf`), ACM certificates (`acm.tf`), WAF (`waf.tf`), SES (`ses.tf`), and the IAM roles other units use: CodeBuild, ECS task and task execution roles | none |
 | `network` | VPC (`vpc_network.tf`) and **all security groups** with their rules: ALB, backend, Varnish, data stores, EFS, CodeBuild | none |
 | `registry` | ECR repositories (`ecr.tf`, without imgproxy) and the image push role (`github_oidc.tf`, already written) | none |
 | `storage` | S3 buckets (`s3.tf`) and EFS (`efs.tf`) | foundation, network |
 | `data` | Aurora or RDS, ElastiCache, OpenSearch, RabbitMQ | foundation, network |
 | `edge` | ALB, CloudFront (`/media/*` from the private media bucket through OAC), WAF association | foundation, network, storage |
 | `compute` | ECS clusters and services, ASGs, CloudWatch alarms | foundation, network, storage, registry, edge, data |
-| `release` | CodeBuild, SSM release automation, EventBridge, SQS | foundation, network, storage, compute |
+| `release` | CodeBuild, EventBridge, SQS | foundation, network, storage, compute |
 
 ```mermaid
 graph LR
@@ -271,8 +271,8 @@ Progress:
   or created and awaited with `route53_zone_id` (B6); CloudFront web ACL with
   the known-bad-inputs rule group added; SES v2 identity with DKIM and a
   configuration set; the SMTP user limited to the domain, its credentials in
-  Secrets Manager (S6); ECS task and execution roles, CodeBuild and SSM
-  automation roles. The budget topic moved to the `account` unit. The web
+  Secrets Manager (S6); ECS task and execution roles and the CodeBuild
+  role (the SSM automation role was removed: nothing used it). The budget topic moved to the `account` unit. The web
   ACL also runs the SQL injection rule group and logs to
   `aws-waf-logs-<name_prefix>` in us-east-1, with the authorization and
   cookie headers redacted (S2).

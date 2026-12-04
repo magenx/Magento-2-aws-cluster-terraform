@@ -55,11 +55,6 @@ variable "codebuild_role" {
   type        = object({ name = string, arn = string })
 }
 
-variable "ssm_automation_role_name" {
-  description = "Release automation role (foundation): writes backups."
-  type        = string
-}
-
 variable "private_subnet_ids" {
   description = "Private subnets for the EFS mount targets (network)."
   type        = list(string)

@@ -37,12 +37,11 @@ variables {
     shared = { uid = 1000, gid = 1001, permissions = "770" }
     public = { uid = 1000, gid = 1001, permissions = "750", read_only = true }
   }
-  kms_key_arn              = "arn:aws:kms:eu-west-1:111111111111:key/00000000-0000-0000-0000-000000000000"
-  backend_task_role        = { name = "magenx-cloud-developer-backend-task", arn = "arn:aws:iam::111111111111:role/magenx-cloud-developer-backend-task" }
-  codebuild_role           = { name = "magenx-cloud-developer-codebuild", arn = "arn:aws:iam::111111111111:role/magenx-cloud-developer-codebuild" }
-  ssm_automation_role_name = "magenx-cloud-developer-ssm-automation"
-  private_subnet_ids       = ["subnet-a", "subnet-b"]
-  efs_security_group_id    = "sg-efs"
+  kms_key_arn           = "arn:aws:kms:eu-west-1:111111111111:key/00000000-0000-0000-0000-000000000000"
+  backend_task_role     = { name = "magenx-cloud-developer-backend-task", arn = "arn:aws:iam::111111111111:role/magenx-cloud-developer-backend-task" }
+  codebuild_role        = { name = "magenx-cloud-developer-codebuild", arn = "arn:aws:iam::111111111111:role/magenx-cloud-developer-codebuild" }
+  private_subnet_ids    = ["subnet-a", "subnet-b"]
+  efs_security_group_id = "sg-efs"
 }
 
 run "buckets_and_efs" {
@@ -105,8 +104,8 @@ run "media_and_logs_only" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy.codebuild_releases) == 0 && length(aws_iam_role_policy.automation_backup) == 0
-    error_message = "No release or backup grants without those buckets."
+    condition     = length(aws_iam_role_policy.codebuild_releases) == 0
+    error_message = "No release grants without the releases bucket."
   }
 }
 

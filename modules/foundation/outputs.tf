@@ -77,13 +77,3 @@ output "codebuild_role_name" {
   description = "Name of the release CodeBuild role, for units that attach permissions."
   value       = aws_iam_role.codebuild.name
 }
-
-output "ssm_automation_role_arn" {
-  description = "Role of the release automation document."
-  value       = aws_iam_role.ssm_automation.arn
-}
-
-output "ssm_automation_role_name" {
-  description = "Name of the release automation role, for units that attach permissions."
-  value       = aws_iam_role.ssm_automation.name
-}

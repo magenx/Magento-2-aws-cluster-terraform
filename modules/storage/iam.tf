@@ -45,25 +45,3 @@ resource "aws_iam_role_policy" "codebuild_releases" {
   role   = var.codebuild_role.name
   policy = data.aws_iam_policy_document.codebuild_releases[0].json
 }
-
-data "aws_iam_policy_document" "automation_backup" {
-  count = contains(keys(var.buckets), "backup") ? 1 : 0
-
-  statement {
-    sid       = "WriteBackups"
-    actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.this["backup"].arn}/*"]
-  }
-  statement {
-    sid       = "EncryptBackups"
-    actions   = ["kms:GenerateDataKey"]
-    resources = [var.kms_key_arn]
-  }
-}
-
-resource "aws_iam_role_policy" "automation_backup" {
-  count  = length(data.aws_iam_policy_document.automation_backup)
-  name   = "backup-bucket"
-  role   = var.ssm_automation_role_name
-  policy = data.aws_iam_policy_document.automation_backup[0].json
-}
