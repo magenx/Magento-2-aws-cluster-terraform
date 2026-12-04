@@ -293,7 +293,26 @@ Progress:
   the distribution ARN. EFS encrypted, elastic throughput, IA lifecycle,
   AWS Backup on, a policy for the backend *task* role and CodeBuild over TLS
   (R4, S11). The bucket grants for the foundation roles are attached here.
-- [ ] `data`
+- [x] `data`: Aurora MySQL or RDS MySQL from one `database` section, with a
+  major `engine_version` resolved to its default minor and no automatic
+  minor upgrades; deletion protection and a final snapshot by default (S11);
+  reader autoscaling for Aurora. Valkey replication groups encrypted in
+  transit and at rest with an auth token (S3); OpenSearch with fine-grained
+  access control, HTTPS only and encrypted logs; RabbitMQ on the environment
+  key. Each service is built only when its `create` is true (B9). Passwords
+  live in Secrets Manager under `<name_prefix>/`, not in plain SSM
+  parameters. Alarms carry the dimensions their metrics publish: instance
+  identifiers, cache node ids, domain name with account id (R14). The unit
+  outputs `container_environment` and `container_secrets` for the created
+  services only (R6). The variable names change: `DATABASE_HOST`,
+  `DATABASE_READER_HOST`, `DATABASE_PORT`, `DATABASE_NAME`,
+  `DATABASE_USER`, `DATABASE_PASSWORD`, `<CLUSTER>_HOST` per Valkey group
+  (`SESSION_HOST`, `CACHE_HOST`), `CACHE_PORT`, `CACHE_TLS`,
+  `CACHE_PASSWORD`, `OPENSEARCH_HOST`, `OPENSEARCH_PORT`,
+  `OPENSEARCH_USER`, `OPENSEARCH_PASSWORD`, `RABBITMQ_HOST`,
+  `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`. The image
+  entrypoints must read these instead of `AURORA_*` and the other old
+  names, and connect to Valkey over TLS.
 - [ ] `edge`
 - [ ] `compute`
 - [ ] `release`

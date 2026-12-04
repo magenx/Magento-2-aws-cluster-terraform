@@ -48,287 +48,92 @@ nat_gateway:
   volume_size: 10
   firewall: true
 
-managed_services: &create true
-
-elasticache:
-  create: *create
+# Data stores. Credentials go to Secrets Manager (<project>-<environment>/...),
+# endpoints to the containers as environment variables (compute unit).
+# Alarm thresholds: the data unit sets the dimensions.
+database:
+  engine: "aurora-mysql" # or "mysql" for RDS MySQL
+  engine_version: "8.0"  # a major or full version; the default minor of a major is used
+  instance_class: "db.t3.medium"
+  database_name: *brand
+  master_username: *brand
   multi_az: false
+  autoscaling:
+    enabled: true
+    min: 1
+    max: *availability_zone_total
+  backup_retention_period: 30
+  deletion_protection: false
+  skip_final_snapshot: true
+  apply_immediately: true
+  cloudwatch_logs_exports: ["audit", "error", "general", "slowquery"]
+  performance_insights: true
+  performance_insights_retention_period: 7
+  parameters:
+    log_bin_trust_function_creators: 1
+    max_allowed_packet: 268435456
+    max_connect_errors: 10000
+    interactive_timeout: 120
+    wait_timeout: 300
+    innodb_lock_wait_timeout: 60
+    tmp_table_size: "{DBInstanceClassMemory/512}"
+    max_heap_table_size: "{DBInstanceClassMemory/512}"
+  alarms:
+    cpu: { metric_name: "CPUUtilization", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 80 }
+    memory: { metric_name: "FreeableMemory", comparison_operator: "LessThanThreshold", statistic: "Average", threshold: 120000000 }
+    connections: { metric_name: "DatabaseConnections", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 150 }
+
+cache:
+  create: true
   engine: "valkey"
   engine_version: "8.2"
-  cluster:
+  parameter_group_family: "valkey8"
+  multi_az: false
+  parameters:
+    maxmemory-policy: "allkeys-lru"
+  clusters:
     session:
       node_type: "cache.t4g.micro"
-      num_cache_clusters: 1 # *availability_zone_total
-      transit_encryption_enabled: true
-      at_rest_encryption_enabled: true
+      num_cache_clusters: 1
       maintenance_window: "sun:05:00-sun:09:00"
       apply_immediately: true
     cache:
       node_type: "cache.t4g.micro"
-      num_cache_clusters: 1 # *availability_zone_total
-      transit_encryption_enabled: true
-      at_rest_encryption_enabled: true
+      num_cache_clusters: 1
       maintenance_window: "sun:05:00-sun:09:00"
       apply_immediately: true
-  parameter_group_family: "valkey8"
-  parameters:
-    maxmemory-policy: "allkeys-lru"
-  metrics:
-    cpu:
-      comparison_operator: "GreaterThanThreshold"
-      evaluation_periods: "3"
-      metric_name: "CPUUtilization"
-      namespace: "AWS/ElastiCache"
-      period: "60"
-      statistic: "Average"
-      threshold: "80"
-      dimensions: ""
-    memory:
-      comparison_operator: "LessThanThreshold"
-      evaluation_periods: "3"
-      metric_name: "FreeableMemory"
-      namespace: "AWS/ElastiCache"
-      period: "60"
-      statistic: "Average"
-      threshold: "10000000"
-      dimensions: ""
-    evictions:
-      comparison_operator: "GreaterThanThreshold"
-      evaluation_periods: "3"
-      metric_name: "Evictions"
-      namespace: "AWS/ElastiCache"
-      period: "60"
-      statistic: "Sum"
-      threshold: "10"
-      dimensions: ""
-    connections:
-      comparison_operator: "GreaterThanThreshold"
-      evaluation_periods: "3"
-      metric_name: "CurrConnections"
-      namespace: "AWS/ElastiCache"
-      period: "60"
-      statistic: "Average"
-      threshold: "1000"
-      dimensions: ""
+  alarms:
+    cpu: { metric_name: "EngineCPUUtilization", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 80 }
+    memory: { metric_name: "DatabaseMemoryUsagePercentage", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 90 }
+    evictions: { metric_name: "Evictions", comparison_operator: "GreaterThanThreshold", statistic: "Sum", threshold: 10 }
+    connections: { metric_name: "CurrConnections", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 1000 }
 
-rabbitmq:
-  create: *create
+search:
+  create: true
+  engine_version: "OpenSearch_2.19"
+  instance_type: "t3.small.search"
+  instance_count: 1
+  multi_az: false
+  volume_type: "gp3"
+  volume_size: 10
+  tls_security_policy: "Policy-Min-TLS-1-2-PFS-2023-10"
+  auto_tune: false
+  auto_software_update: false
+  alarms:
+    cluster_red: { metric_name: "ClusterStatus.red", comparison_operator: "GreaterThanThreshold", statistic: "Maximum", threshold: 0 }
+    jvm_memory: { metric_name: "JVMMemoryPressure", comparison_operator: "GreaterThanThreshold", statistic: "Maximum", threshold: 85 }
+    free_storage: { metric_name: "FreeStorageSpace", comparison_operator: "LessThanThreshold", statistic: "Minimum", threshold: 2048, period: 300 }
+
+mq:
+  create: true
   engine_version: "3.13"
-  deployment_mode: "SINGLE_INSTANCE" # "CLUSTER_MULTI_AZ" "ACTIVE_STANDBY_MULTI_AZ"
   host_instance_type: "mq.t3.micro"
-  publicly_accessible: false
-  apply_immediately: true
-  auto_minor_version_upgrade: true
-  maintenance_window_start_time:
+  deployment_mode: "SINGLE_INSTANCE" # "CLUSTER_MULTI_AZ"
+  maintenance_window:
     day_of_week: "SUNDAY"
     time_of_day: "00:30"
     time_zone: "GMT"
-  encryption_options:
-    use_aws_owned_key: false
-  logs:
-    general: true
-
-opensearch:
-  create: *create
-  engine_version: "OpenSearch_2.19"
-  auto_software_update_enabled: false
-  instance_type: "t3.small.search"
-  auto_tune_options:
-    desired_state: "DISABLED"
-  instance_count: 1 # *availability_zone_total
-  multi_az_with_standby_enabled: false
-  multi_az: false
-  tls_security_policy: "Policy-Min-TLS-1-2-PFS-2023-10"
-  ebs_enabled: true
-  volume_type: "gp3"
-  volume_size: "10"
-  ip_address_type: "ipv4"
-  dedicated_master_enabled: false
-  dedicated_master_type: "r7g.medium.search"
-  warm_enabled: false
-  warm_count: 1 # *availability_zone_total
-  warm_type: "ultrawarm1.medium.search"
-  node_options:
-    node_config:
-      enabled: false
-      count: 1 # *availability_zone_total
-      type: "r7g.medium.search"
-  metrics:
-    cluster:
-      comparison_operator: "GreaterThanThreshold"
-      evaluation_periods: "1"
-      metric_name: "ClusterStatus.red"
-      namespace: "AWS/ES"
-      period: "60"
-      statistic: "Maximum"
-      threshold: "0"
-      dimensions: ""
-    memory:
-      comparison_operator: "GreaterThanThreshold"
-      evaluation_periods: "2"
-      metric_name: "JVMMemoryPressure"
-      namespace: "AWS/ES"
-      period: "60"
-      statistic: "Maximum"
-      threshold: "85"
-      dimensions: ""
-    disk:
-      comparison_operator: "LessThanThreshold"
-      evaluation_periods: "2"
-      metric_name: "FreeStorageSpace"
-      namespace: "AWS/ES"
-      period: "300"
-      statistic: "Minimum"
-      threshold: "20480"
-      dimensions: ""
-
-aurora:
-  create: *create
-  multi_az: false
-  storage_type: "gp3"
-  storage_encrypted: true
-  instance_class: "db.t3.medium"
-  engine: "aurora-mysql"
-  engine_version: "8.0"
-  skip_final_snapshot: true
-  enabled_cloudwatch_logs_exports: ["audit", "error", "general", "slowquery"]
-  cluster_performance_insights_enabled: true
-  cluster_performance_insights_retention_period: 7
-  manage_master_user_password: false
-  manage_master_user_password_rotation: false
-  master_user_password_rotation_automatically_after_days: 30
-  master_username: *brand
-  database_name: *brand
-  db_cluster_parameter_group_family: "aurora-mysql8.0"
-  copy_tags_to_snapshot: true
-  backup_retention_period: "30"
-  delete_automated_backups: true
-  deletion_protection: false
-  autoscaling_enabled: true
-  autoscaling_min_capacity: 1
-  autoscaling_max_capacity: *availability_zone_total
-  apply_immediately: true
-  parameters:
-    log_bin_trust_function_creators: 1
-    max_allowed_packet: 268435456
-    max_connect_errors: 10000
-    interactive_timeout: 120
-    wait_timeout: 300
-    innodb_lock_wait_timeout: 60
-    tmp_table_size: "{DBInstanceClassMemory/512}"
-    max_heap_table_size: "{DBInstanceClassMemory/512}"
-  metrics:
-    cpu:
-      comparison_operator: "GreaterThanThreshold"
-      evaluation_periods: "2"
-      metric_name: "CPUUtilization"
-      namespace: "AWS/RDS"
-      period: "60"
-      statistic: "Average"
-      threshold: "80"
-      dimensions: ""
-    memory:
-      comparison_operator: "LessThanThreshold"
-      evaluation_periods: "2"
-      metric_name: "FreeableMemory"
-      namespace: "AWS/RDS"
-      period: "60"
-      statistic: "Average"
-      threshold: "120480"
-      dimensions: ""
-    connections:
-      comparison_operator: "GreaterThanThreshold"
-      evaluation_periods: "2"
-      metric_name: "DatabaseConnections"
-      namespace: "AWS/RDS"
-      period: "60"
-      statistic: "Average"
-      threshold: "150"
-      dimensions: ""
-    disk:
-      comparison_operator: "LessThanThreshold"
-      evaluation_periods: 2
-      metric_name: "FreeStorageSpace"
-      namespace: "AWS/RDS"
-      period: "300"
-      statistic: "Minimum"
-      threshold: "20480"
-      dimensions: ""
-
-rds:
-  create: false
-  engine: "mysql"
-  engine_version: "8.0"
-  family: "mysql8.0"
-  major_engine_version: "8.0"
-  instance_class: "db.t3.micro"
-  allocated_storage: 20
-  max_allocated_storage: 100
-  port: 3306
-  multi_az: false
-  db_name: *brand
-  username: *brand
-  manage_master_user_password: false
-  manage_master_user_password_rotation: false
-  master_user_password_rotation_automatically_after_days: 30
-  maintenance_window: "Mon:03:00-Mon:04:00"
-  backup_window: "01:00-02:00"
-  enabled_cloudwatch_logs_exports: ["general", "error", "slowquery"]
-  create_db_option_group: true
-  create_db_parameter_group: true
-  create_cloudwatch_log_group: true
-  create_monitoring_role: true
-  monitoring_interval: 60
-  performance_insights_enabled: true
-  performance_insights_retention_period: 7
-  skip_final_snapshot: false
-  deletion_protection: true
-  parameters:
-    log_bin_trust_function_creators: 1
-    max_allowed_packet: 268435456
-    max_connect_errors: 10000
-    interactive_timeout: 120
-    wait_timeout: 300
-    innodb_lock_wait_timeout: 60
-    tmp_table_size: "{DBInstanceClassMemory/512}"
-    max_heap_table_size: "{DBInstanceClassMemory/512}"
-  metrics:
-    cpu:
-      comparison_operator: "GreaterThanThreshold"
-      evaluation_periods: "2"
-      metric_name: "CPUUtilization"
-      namespace: "AWS/RDS"
-      period: "60"
-      statistic: "Average"
-      threshold: "80"
-      dimensions: ""
-    memory:
-      comparison_operator: "LessThanThreshold"
-      evaluation_periods: "2"
-      metric_name: "FreeableMemory"
-      namespace: "AWS/RDS"
-      period: "60"
-      statistic: "Average"
-      threshold: "120480"
-      dimensions: ""
-    connections:
-      comparison_operator: "GreaterThanThreshold"
-      evaluation_periods: "2"
-      metric_name: "DatabaseConnections"
-      namespace: "AWS/RDS"
-      period: "60"
-      statistic: "Average"
-      threshold: "150"
-      dimensions: ""
-    disk:
-      comparison_operator: "LessThanThreshold"
-      evaluation_periods: 2
-      metric_name: "FreeStorageSpace"
-      namespace: "AWS/RDS"
-      period: "300"
-      statistic: "Minimum"
-      threshold: "20480"
-      dimensions: ""
+  general_logs: true
 
 alb:
   ssl_policy: "ELBSecurityPolicy-TLS13-1-2-Res-2021-06"

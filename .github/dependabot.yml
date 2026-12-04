@@ -13,6 +13,7 @@ updates:
       - /modules/network
       - /modules/registry
       - /modules/storage
+      - /modules/data
     schedule:
       interval: weekly
     target-branch: module
