@@ -15,7 +15,7 @@ repos:
         name: terragrunt hcl fmt
         entry: terragrunt hcl fmt
         language: system
-        files: (^|/)(terragrunt|terragrunt\.stack|root|account)\.hcl$
+        files: (^|/)(terragrunt|terragrunt\.stack|root|account|common)\.hcl$
         pass_filenames: false
 
       - id: trivy-config

@@ -27,9 +27,10 @@ modules/                        OpenTofu modules, one per unit
   _shared/                      providers, common variables and locals, copied into every unit
 units/                          Terragrunt unit definitions: source module, dependencies, inputs
 live/
+  common.hcl                    region, resource prefix, GitHub repository
   root.hcl                      backend, providers, state encryption, common inputs
   staging-account/
-    account.hcl                 account ID, state bucket and key, CI role ARNs
+    account.hcl                 account ID and account-wide settings
     account/terragrunt.hcl      per-account unit (bootstrap)
     developer/  config.yaml  terragrunt.stack.hcl
     staging/    config.yaml  terragrunt.stack.hcl
@@ -58,8 +59,8 @@ two environments in one account would collide on them.
 
 - **State:** the S3 state bucket and the KMS key that encrypts the state.
   - Bucket: versioning on, public access blocked, TLS-only policy.
-  - Key: key policy limited to the CI roles and the break-glass admin,
-    30-day deletion window.
+  - Key: rotation on, 30-day deletion window. The key policy denies
+    disabling or deleting it to everyone except the break-glass admin.
 - **GitHub OIDC provider**, moved from `github_oidc.tf`. An account holds only
   one.
 - **CI roles:** `plan` and `apply` (see *CI*).
@@ -162,26 +163,54 @@ Each phase is one or more pull requests. CI must be green before the next one.
   - the AWS provider bump: it comes per module in phase 2, where each module
     is rewritten anyway.
 
-### Phase 1: Shared code and account bootstrap (2 PRs)
+### Phase 1: Shared code and account bootstrap (2 PRs) — done
 
-1. `modules/_shared` and `live/root.hcl`:
-   - backend;
-   - providers with `allowed_account_ids` and `default_tags`;
-   - state encryption;
-   - common inputs.
-2. `modules/account` with its unit for both accounts.
+1. `live/common.hcl`, `live/root.hcl` and `modules/_shared`:
+   - `common.hcl`: the region, the resource prefix (`name`) and the GitHub
+     repository, set once;
+   - backend: S3 in the unit's account, `use_lockfile`, SSE-KMS with the
+     state key; a local file while an account is bootstrapped;
+   - state and plan encryption (`aws_kms` key provider, `aes_gcm`,
+     `enforced`) for the environment units;
+   - AWS providers with `allowed_account_ids` and `default_tags`, plus the
+     `us-east-1` alias for the environment units;
+   - the `config_file` and `environment` inputs for the environment units;
+   - `modules/_shared/common.tf`: the variables, the decoded `config.yaml`,
+     `project` and `name_prefix`. Each environment module links to it (phase
+     2), so `tofu test` runs on the module alone.
+2. `modules/account` with its unit for both accounts:
+   - state bucket and key, GitHub OIDC provider, CI roles, ECR registry
+     scanning, budget and cost anomaly alerts;
+   - every name is fixed by `name` and the account ID (`<name>-tfstate-<id>`,
+     `alias/<name>-tfstate`, `<name>-ci-plan`, `<name>-ci-apply`), so
+     `root.hcl` and CI build them instead of copying outputs;
+   - `tofu test` with a mocked provider: the staging and production settings,
+     and rejected input.
+
+The placeholders fail closed: `root.hcl` refuses the region `REPLACE-ME`,
+and the provider refuses every account but the one in `account.hcl`
+(`000000000000` until it is set).
 
 Bootstrap each account once. An administrator runs it from a workstation,
-because the CI roles do not exist yet:
+because the CI roles do not exist yet. The steps are in
+[`live/README.md`](../live/README.md):
 
-1. Run `terragrunt run -- apply` in `live/<account>/account` with a local
-   backend. Use the `account` unit's own bootstrap switch, documented in its
-   README.
-2. Move that state into the new bucket: `terragrunt run -- init -migrate-state`.
-3. Copy the CI role ARNs from the outputs into `account.hcl`.
+1. `ACCOUNT_BOOTSTRAP=true terragrunt run -- apply` in
+   `live/<account>/account`, with the state in a local file.
+2. `terragrunt run -- init -migrate-state` moves it into the new bucket.
+3. A plan with no changes, then the local file is deleted.
 
-From then on CI manages this unit too. The `account` state is not
-encrypted, because it cannot use the key it creates. It holds no secrets.
+From then on CI manages this unit too. Its state is encrypted at rest
+(SSE-KMS) but not with OpenTofu state encryption, because the unit manages
+the key. It holds no secrets.
+
+Checked here with Terraform 1.13 standing in for OpenTofu: the module tests,
+`fmt`, `validate` of the module with the generated backend and provider, the
+S3 backend settings, and the HCL syntax of the Terragrunt files. Not run
+here: Terragrunt itself, the `encryption` block (OpenTofu only), and the
+provider lock files. Run `terragrunt run -- plan` and
+`scripts/lock-providers.sh` with the pinned tools before the first
+bootstrap.
 
 ### Phase 2: Environment units (one PR per unit, in dependency order)
 
@@ -194,7 +223,8 @@ Each PR includes:
   are fixed in the same PR:
   - `foundation`: B6, B10, S6;
   - `network`: S7;
-  - `registry`: S9;
+  - `registry`: S9; the image push role looks up the OIDC provider from the
+    `account` unit and no longer creates one;
   - `storage`: B4, B7, R11, S5, S11;
   - `data`: B9, S3, S11;
   - `edge`: S1, S2, S4, S12, R9, R10, R13;
@@ -275,75 +305,13 @@ default branch.
 - Actions are pinned by commit SHA. Dependabot or Renovate updates the
   actions, the module pins, the providers and `.tool-versions`.
 
-## `root.hcl` outline
+## Terragrunt configuration
 
-```hcl
-locals {
-  region      = "<region>" # one region for every account
-  account     = read_terragrunt_config(find_in_parent_folders("account.hcl")).locals
-  config_file = find_in_parent_folders("config.yaml")
-  environment = basename(dirname(local.config_file))
-  unit        = basename(get_terragrunt_dir())
-}
-
-generate "backend" {
-  path      = "backend.tf"
-  if_exists = "overwrite_terragrunt"
-  contents  = <<-EOF
-    terraform {
-      backend "s3" {
-        bucket       = "${local.account.state_bucket}"
-        key          = "${local.environment}/${local.unit}/tofu.tfstate"
-        region       = "${local.region}"
-        encrypt      = true
-        use_lockfile = true
-      }
-      encryption {
-        key_provider "aws_kms" "state" {
-          kms_key_id = "${local.account.state_kms_key_arn}"
-          region     = "${local.region}"
-          key_spec   = "AES_256"
-        }
-        method "aes_gcm" "state" {
-          keys = key_provider.aws_kms.state
-        }
-        state {
-          method   = method.aes_gcm.state
-          enforced = true
-        }
-        plan {
-          method   = method.aes_gcm.state
-          enforced = true
-        }
-      }
-    }
-  EOF
-}
-
-generate "providers" {
-  path      = "providers.tf"
-  if_exists = "overwrite_terragrunt"
-  contents  = templatefile("${get_repo_root()}/modules/_shared/providers.tf.tpl", {
-    region     = local.region
-    account_id = local.account.account_id
-  })
-}
-
-inputs = {
-  config_file = local.config_file
-  environment = local.environment
-}
-```
-
-`live/production-account/account.hcl`:
-
-```hcl
-locals {
-  account_id        = "<production account ID>"
-  state_bucket      = "<project>-tfstate-<production account ID>"
-  state_kms_key_arn = "<from the account unit outputs>"
-}
-```
+`live/root.hcl` (written in phase 1) is included by every unit. It finds the
+account from the nearest `account.hcl` and, for environment units, the
+environment from the nearest `config.yaml`. The state key is
+`<environment>/<unit>/tofu.tfstate`, or `account/tofu.tfstate` for the
+account unit.
 
 `live/staging-account/developer/terragrunt.stack.hcl`:
 

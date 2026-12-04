@@ -8,6 +8,7 @@ updates:
   - package-ecosystem: terraform
     directories:
       - /
+      - /modules/account
     schedule:
       interval: weekly
     target-branch: module
