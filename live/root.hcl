@@ -3,7 +3,8 @@
 #     a local file while an account is bootstrapped (ACCOUNT_BOOTSTRAP=true);
 #   - state and plan encryption with the account's KMS key (environment units);
 #   - AWS providers that refuse every account except the unit's own;
-#   - the config_file and environment inputs (environment units).
+#   - the project and environment inputs (environment units). Each unit passes
+#     its own sections of config.yaml from include.root.locals.config.
 #
 # Unit layout:
 #   live/<account>/account/                       the account unit (modules/account)
@@ -27,6 +28,11 @@ locals {
   account_unit = local.config_file == ""
   environment  = local.account_unit ? "account" : basename(dirname(local.config_file))
 
+  # The environment's config.yaml; empty for the account unit. A conditional
+  # returns only the errors of the branch it takes, so file("") is never reported.
+  config  = yamldecode(local.account_unit ? "{}" : file(local.config_file))
+  project = local.account_unit ? local.name : lower("${local.config.brand}-${local.config.codename}")
+
   # Bootstrap only: the account unit creates the state bucket and key, so its first
   # apply keeps the state in a local file (see live/README.md).
   bootstrap = local.account_unit && get_env("ACCOUNT_BOOTSTRAP", "false") == "true"
@@ -39,6 +45,7 @@ locals {
   default_tags = {
     ManagedBy   = "OpenTofu"
     Repository  = local.common.github_repository
+    Project     = local.project
     Environment = local.environment
     Unit        = local.unit
   }
@@ -125,6 +132,6 @@ generate "providers" {
 }
 
 inputs = local.account_unit ? {} : {
-  config_file = local.config_file
+  project     = local.project
   environment = local.environment
 }

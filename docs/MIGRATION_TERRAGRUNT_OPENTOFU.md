@@ -175,10 +175,11 @@ Each phase is one or more pull requests. CI must be green before the next one.
      `enforced`) for the environment units;
    - AWS providers with `allowed_account_ids` and `default_tags`, plus the
      `us-east-1` alias for the environment units;
-   - the `config_file` and `environment` inputs for the environment units;
-   - `modules/_shared/common.tf`: the variables, the decoded `config.yaml`,
-     `project` and `name_prefix`. Each environment module links to it (phase
-     2), so `tofu test` runs on the module alone.
+   - the `project` and `environment` inputs for the environment units, and
+     the decoded `config.yaml` for the unit files;
+   - `modules/_shared/common.tf`: those two variables, `name_prefix` and the
+     account, partition and region. Each environment module links to it, so
+     `tofu test` runs on the module alone.
 2. `modules/account` with its unit for both accounts:
    - state bucket and key, GitHub OIDC provider, CI roles, ECR registry
      scanning, budget and cost anomaly alerts;
@@ -246,6 +247,37 @@ Each PR includes:
 
 The root `*.tf` files are deleted in the last PR of this phase, together
 with workspaces and `developer.config.yaml` at the root.
+
+Conventions, set by the first unit:
+
+- **Typed inputs.** Each unit file maps its sections of `config.yaml` to the
+  module's variables. The variables carry types, defaults and validation, so
+  a typo or a wrong value fails the plan with a clear message (review 4.1).
+  Tests set the variables directly.
+- **Names** start with `<project>-<environment>` (`name_prefix`), at most 24
+  characters, because developer and staging share an account.
+- **Roles before resources.** `foundation` creates the roles that resource
+  policies in later units name (EFS, S3). The unit that owns a resource
+  attaches the permissions for it to the role.
+- **One KMS key per environment** (`foundation`) for topics, secrets, log
+  groups and queues.
+
+Progress:
+
+- [x] `foundation`: KMS key; SNS topics with one subscription per address
+  (B10); ALB and CloudFront certificates with validation records as outputs,
+  or created and awaited with `route53_zone_id` (B6); CloudFront web ACL with
+  the known-bad-inputs rule group added; SES v2 identity with DKIM and a
+  configuration set; the SMTP user limited to the domain, its credentials in
+  Secrets Manager (S6); ECS task and execution roles, CodeBuild and SSM
+  automation roles. The budget topic moved to the `account` unit.
+- [ ] `network`
+- [ ] `registry`
+- [ ] `storage`
+- [ ] `data`
+- [ ] `edge`
+- [ ] `compute`
+- [ ] `release`
 
 ### Phase 3: CI pipeline (1 to 2 PRs)
 

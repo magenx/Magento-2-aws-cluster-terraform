@@ -1,18 +1,19 @@
 /////////////////////////////////////////////////////[ SHARED BY ENVIRONMENT MODULES ]///////////////////////////////////////
 
 # # ---------------------------------------------------------------------------------------------------------------------#
-# Inputs and locals every environment module uses. Each modules/<unit> links to this file:
+# Inputs and names every environment module uses. Each modules/<unit> links to this file:
 #   ln -s ../_shared/common.tf modules/<unit>/common.tf
-# Terragrunt sets both variables (live/root.hcl). Module tests set them directly.
+# live/root.hcl sets both variables from the environment's config.yaml and directory.
+# Each unit passes its own config.yaml sections as typed variables (units/<unit>/terragrunt.hcl).
 # The providers come from live/root.hcl, not from here.
 # # ---------------------------------------------------------------------------------------------------------------------#
-variable "config_file" {
-  description = "Absolute path of the environment's config.yaml."
+variable "project" {
+  description = "Project name: <brand>-<codename> from config.yaml."
   type        = string
 
   validation {
-    condition     = fileexists(var.config_file)
-    error_message = "config_file must point at an existing config.yaml."
+    condition     = can(regex("^[a-z][a-z0-9-]{1,18}[a-z0-9]$", var.project))
+    error_message = "project must be 3 to 20 lowercase letters, digits or hyphens."
   }
 }
 
@@ -21,8 +22,14 @@ variable "environment" {
   type        = string
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{1,15}$", var.environment))
-    error_message = "environment must be 2 to 16 lowercase letters, digits or hyphens, starting with a letter."
+    condition     = can(regex("^[a-z][a-z0-9-]{1,10}$", var.environment))
+    error_message = "environment must be 2 to 11 lowercase letters, digits or hyphens, starting with a letter."
+  }
+
+  # Load balancer and target group names allow 32 characters: <name_prefix>-varnish must fit.
+  validation {
+    condition     = length("${var.project}-${var.environment}") <= 24
+    error_message = "<project>-<environment> must be 24 characters or fewer. Shorten brand, codename or the environment directory."
   }
 }
 
@@ -31,15 +38,14 @@ data "aws_partition" "current" {}
 data "aws_region" "current" {}
 
 locals {
-  env         = yamldecode(file(var.config_file))
-  environment = var.environment
-
-  # developer and staging share an account: names that must be unique in an
-  # account start with name_prefix, which includes the environment.
-  project     = lower("${local.env.brand}-${local.env.codename}")
-  name_prefix = "${local.project}-${local.environment}"
+  # developer and staging share an account: every name that must be unique in an
+  # account or a region starts with name_prefix.
+  name_prefix = "${var.project}-${var.environment}"
 
   account_id = data.aws_caller_identity.current.account_id
   partition  = data.aws_partition.current.partition
   region     = data.aws_region.current.region
+
+  # SSM parameters and Secrets Manager secrets of this environment live under this path.
+  parameter_path = "/${local.name_prefix}"
 }

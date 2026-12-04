@@ -9,6 +9,7 @@ updates:
     directories:
       - /
       - /modules/account
+      - /modules/foundation
     schedule:
       interval: weekly
     target-branch: module
