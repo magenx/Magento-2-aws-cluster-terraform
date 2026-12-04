@@ -1,4 +1,5 @@
-# ECS cluster, EC2 fleets and services: Varnish behind the ALB, the Magento backend and Magento cron.
+# ECS cluster, EC2 fleets, services and one-off tasks: Varnish behind the ALB, nginx and php-fpm, Magento cron and the
+# Magento CLI, from the images of the docker configuration repository.
 include "root" {
   path   = find_in_parent_folders("root.hcl")
   expose = true
@@ -11,7 +12,6 @@ terraform {
 locals {
   config = include.root.locals.config
   ecs    = local.config.ecs
-  home   = "/home/${local.config.brand}"
 }
 
 # Mocks let validate and plan run before the dependencies are applied.
@@ -46,8 +46,7 @@ dependency "registry" {
 
   mock_outputs = {
     repository_urls = {
-      varnish = "000000000000.dkr.ecr.us-east-1.amazonaws.com/mock/varnish"
-      backend = "000000000000.dkr.ecr.us-east-1.amazonaws.com/mock/backend"
+      for name in ["php", "nginx", "varnish", "cron", "magento"] : name => "000000000000.dkr.ecr.us-east-1.amazonaws.com/mock/${name}"
     }
   }
   mock_outputs_allowed_terraform_commands = ["init", "validate", "plan"]
@@ -58,6 +57,7 @@ dependency "storage" {
   config_path = "../storage"
 
   mock_outputs = {
+    bucket_names      = { media = "mock-media" }
     efs_id            = "fs-00000000"
     efs_access_points = { shared = { id = "fsap-00000000000000001", read_only = false } }
   }
@@ -69,8 +69,8 @@ dependency "data" {
   config_path = "../data"
 
   mock_outputs = {
-    container_environment = { DATABASE_HOST = "mock.cluster-x.us-east-1.rds.amazonaws.com" }
-    container_secrets     = { DATABASE_PASSWORD = "arn:aws:secretsmanager:us-east-1:000000000000:secret:mock/database-AbCdEf:password::" }
+    container_environment = { MARIADB_HOST = "mock.cluster-x.us-east-1.rds.amazonaws.com" }
+    container_secrets     = { MARIADB_PASSWORD = "arn:aws:secretsmanager:us-east-1:000000000000:secret:mock/database-AbCdEf:password::" }
   }
   mock_outputs_allowed_terraform_commands = ["init", "validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
@@ -91,12 +91,15 @@ inputs = {
     for key in ["container_insights", "cpu_architecture", "target_capacity", "minimum_scaling_step_size", "maximum_scaling_step_size", "log_retention_days"] :
     key => local.ecs[key] if contains(keys(local.ecs), key)
   }
-  asg               = try(local.config.asg, {})
-  fleets            = local.ecs.fleet
-  services          = local.ecs.service
-  alarms            = try(local.ecs.alarms, {})
-  app_root          = local.home
-  working_directory = "${local.home}/public/current"
+  asg             = try(local.config.asg, {})
+  fleets          = local.ecs.fleet
+  services        = local.ecs.service
+  tasks           = try(local.ecs.task, {})
+  alarms          = try(local.ecs.alarms, {})
+  app_root        = try(local.config.magento.root_path, "/opt/${local.config.brand}/magento")
+  app_environment = try(local.config.magento.environment, {})
+  brand           = local.config.brand
+  domain          = local.config.domain
 
   kms_key_arn     = dependency.foundation.outputs.kms_key_arn
   alarm_topic_arn = dependency.foundation.outputs.alert_topic_arns["devops"]
@@ -115,6 +118,7 @@ inputs = {
     id            = dependency.storage.outputs.efs_id
     access_points = dependency.storage.outputs.efs_access_points
   }
+  media_bucket          = dependency.storage.outputs.bucket_names["media"]
   target_group_arn      = dependency.edge.outputs.target_group_arn
   container_environment = dependency.data.outputs.container_environment
   container_secrets     = dependency.data.outputs.container_secrets

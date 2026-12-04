@@ -160,16 +160,30 @@ run "aurora_and_all_services" {
     error_message = "R14: OpenSearch alarms need DomainName and ClientId."
   }
   assert {
-    condition     = output.container_environment["DATABASE_HOST"] == "magenx-cloud-developer-database.cluster-x.eu-west-1.rds.amazonaws.com"
-    error_message = "DATABASE_HOST is the cluster writer endpoint."
+    condition     = output.container_environment["MARIADB_HOST"] == "magenx-cloud-developer-database.cluster-x.eu-west-1.rds.amazonaws.com"
+    error_message = "MARIADB_HOST is the cluster writer endpoint."
   }
   assert {
-    condition     = toset(keys(output.container_environment)) == toset(["DATABASE_HOST", "DATABASE_READER_HOST", "DATABASE_PORT", "DATABASE_NAME", "SESSION_HOST", "CACHE_HOST", "CACHE_PORT", "CACHE_TLS", "OPENSEARCH_HOST", "OPENSEARCH_PORT", "RABBITMQ_HOST", "RABBITMQ_PORT"])
+    condition = toset(keys(output.container_environment)) == toset([
+      "MARIADB_HOST", "MARIADB_READER_HOST", "MARIADB_PORT", "MARIADB_DATABASE", "VALKEY_SESSION_HOST", "VALKEY_CACHE_HOST", "VALKEY_PORT", "VALKEY_TLS",
+      "OPENSEARCH_HOST", "OPENSEARCH_PORT", "OPENSEARCH_TLS", "RABBITMQ_HOST", "RABBITMQ_PORT", "RABBITMQ_VHOST", "RABBITMQ_SSL",
+    ])
     error_message = "R6: every created service has its environment variables."
   }
   assert {
-    condition     = output.container_secrets["DATABASE_PASSWORD"] == "arn:aws:secretsmanager:eu-west-1:111111111111:secret:mock-AbCdEf:password::"
+    condition     = output.container_secrets["MARIADB_PASSWORD"] == "arn:aws:secretsmanager:eu-west-1:111111111111:secret:mock-AbCdEf:password::"
     error_message = "Secrets are Secrets Manager references with a JSON key."
+  }
+  assert {
+    condition = toset(keys(output.container_secrets)) == toset([
+      "MARIADB_USER", "MARIADB_PASSWORD", "CRYPT_KEY", "GRAPHQL_ID_SALT", "VALKEY_PASSWORD",
+      "OPENSEARCH_USER", "OPENSEARCH_PASSWORD", "RABBITMQ_USER", "RABBITMQ_PASSWORD",
+    ])
+    error_message = "R6: every created service has its secrets, with the names the images read."
+  }
+  assert {
+    condition     = aws_secretsmanager_secret.magento.name == "magenx-cloud-developer/magento" && alltrue([for key in values(random_password.magento) : key.length == 32 && !key.special])
+    error_message = "The Magento keys are 32 characters without specials, in their own secret."
   }
 }
 
@@ -225,7 +239,7 @@ run "services_off" {
     error_message = "B9: no secrets for services that do not exist."
   }
   assert {
-    condition     = toset(keys(output.container_environment)) == toset(["DATABASE_HOST", "DATABASE_READER_HOST", "DATABASE_PORT", "DATABASE_NAME"])
+    condition     = toset(keys(output.container_environment)) == toset(["MARIADB_HOST", "MARIADB_READER_HOST", "MARIADB_PORT", "MARIADB_DATABASE"])
     error_message = "R6: no host variables for services that do not exist."
   }
   assert {

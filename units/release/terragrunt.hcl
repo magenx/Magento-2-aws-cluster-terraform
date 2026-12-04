@@ -1,4 +1,4 @@
-# Release deployment: releases bucket upload, EventBridge, CodeBuild, EFS, backend redeploy.
+# Release deployment: releases bucket upload, EventBridge, CodeBuild, EFS, setup:upgrade task, backend redeploy.
 include "root" {
   path   = find_in_parent_folders("root.hcl")
   expose = true
@@ -60,6 +60,16 @@ dependency "compute" {
 
   mock_outputs = {
     cluster_name = "mock"
+    one_off_tasks = {
+      magento = {
+        family             = "mock-magento"
+        capacity_provider  = "mock-backend"
+        subnet_ids         = ["subnet-00000000000000001"]
+        security_group_id  = "sg-00000000000000001"
+        task_role_arn      = "arn:aws:iam::000000000000:role/mock-backend-task"
+        execution_role_arn = "arn:aws:iam::000000000000:role/mock-backend-execution"
+      }
+    }
   }
   mock_outputs_allowed_terraform_commands = ["init", "validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
@@ -67,7 +77,7 @@ dependency "compute" {
 
 inputs = {
   release           = try(local.config.release, {})
-  app_root          = "/home/${local.config.brand}"
+  app_root          = try(local.config.magento.root_path, "/opt/${local.config.brand}/magento")
   redeploy_services = [for name, service in local.config.ecs.service : name if service.kind == "backend"]
 
   kms_key_arn     = dependency.foundation.outputs.kms_key_arn
@@ -90,5 +100,6 @@ inputs = {
     arn           = dependency.storage.outputs.efs_arn
     access_points = dependency.storage.outputs.efs_access_points
   }
-  cluster_name = dependency.compute.outputs.cluster_name
+  cluster_name  = dependency.compute.outputs.cluster_name
+  one_off_tasks = dependency.compute.outputs.one_off_tasks
 }

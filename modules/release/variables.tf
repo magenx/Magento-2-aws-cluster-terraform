@@ -1,8 +1,11 @@
 variable "release" {
   description = <<-EOT
     Release deployment. Uploading <key_prefix><name>.tar.gz to the releases bucket unpacks it into
-    <app_root>/releases/<name> on EFS, points <app_root>/public/current at it, keeps the newest keep_releases and
-    redeploys the backend services.
+    <app_root>/releases/<name> on EFS, points <app_root>/public/current at it, runs the setup task when set,
+    keeps the newest keep_releases and redeploys the backend services.
+    setup names a task from one_off_tasks (compute) that runs once per release with command, for example the Magento
+    CLI with setup:upgrade --keep-generated. If it fails, current points back at the previous release and nothing
+    is redeployed.
   EOT
   type = object({
     key_prefix    = optional(string, "")
@@ -11,6 +14,11 @@ variable "release" {
     compute_type  = optional(string, "BUILD_GENERAL1_SMALL")
     image         = optional(string, "aws/codebuild/amazonlinux-aarch64-standard:3.0")
     environment   = optional(string, "ARM_CONTAINER")
+    setup = optional(object({
+      task      = optional(string, "magento")
+      container = optional(string)
+      command   = optional(list(string), ["setup:upgrade", "--keep-generated"])
+    }))
   })
   default = {}
 
@@ -26,12 +34,16 @@ variable "release" {
     condition     = contains(["ARM_CONTAINER", "LINUX_CONTAINER"], var.release.environment)
     error_message = "release.environment must be ARM_CONTAINER or LINUX_CONTAINER."
   }
+  validation {
+    condition     = var.release.setup == null || contains(keys(var.one_off_tasks), try(var.release.setup.task, ""))
+    error_message = "release.setup.task names a task of compute (ecs.task)."
+  }
 }
 
 variable "app_root" {
-  description = "Directory where the backend containers mount the EFS access points; the build mounts them at the same paths."
+  description = "MAGENTO_ROOT_PATH, where the containers mount the EFS access points; the build mounts them at the same paths, so the current symlink resolves in both."
   type        = string
-  default     = "/home/magento"
+  default     = "/opt/magento"
 }
 
 variable "redeploy_services" {
@@ -86,4 +98,17 @@ variable "efs" {
 variable "cluster_name" {
   description = "ECS cluster (compute)."
   type        = string
+}
+
+variable "one_off_tasks" {
+  description = "Task definitions without a service (compute), with what run-task needs."
+  type = map(object({
+    family             = string
+    capacity_provider  = string
+    subnet_ids         = list(string)
+    security_group_id  = string
+    task_role_arn      = string
+    execution_role_arn = string
+  }))
+  default = {}
 }

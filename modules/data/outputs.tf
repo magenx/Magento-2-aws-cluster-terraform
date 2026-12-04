@@ -5,25 +5,29 @@
 # in plain String SSM parameters.
 # # ---------------------------------------------------------------------------------------------------------------------#
 locals {
+  # Names follow the container images (MARIADB_*, VALKEY_*, OPENSEARCH_*, RABBITMQ_*), so the same images run here
+  # and in the compose stack. Every AWS endpoint is TLS only.
   container_environment = merge(
     {
-      DATABASE_HOST        = local.database_writer_endpoint
-      DATABASE_READER_HOST = local.database_reader_endpoint
-      DATABASE_PORT        = tostring(var.database.port)
-      DATABASE_NAME        = var.database.database_name
+      MARIADB_HOST        = local.database_writer_endpoint
+      MARIADB_READER_HOST = local.database_reader_endpoint
+      MARIADB_PORT        = tostring(var.database.port)
+      MARIADB_DATABASE    = var.database.database_name
     },
-    { for name, group in aws_elasticache_replication_group.cache : "${upper(name)}_HOST" => group.primary_endpoint_address },
-    length(local.cache_clusters) > 0 ? { CACHE_PORT = "6379", CACHE_TLS = "true" } : {},
-    var.search.create ? { OPENSEARCH_HOST = aws_opensearch_domain.search[0].endpoint, OPENSEARCH_PORT = "443" } : {},
-    var.mq.create ? { RABBITMQ_HOST = local.mq_host, RABBITMQ_PORT = "5671" } : {},
+    { for name, group in aws_elasticache_replication_group.cache : "VALKEY_${upper(name)}_HOST" => group.primary_endpoint_address },
+    length(local.cache_clusters) > 0 ? { VALKEY_PORT = "6379", VALKEY_TLS = "true" } : {},
+    var.search.create ? { OPENSEARCH_HOST = aws_opensearch_domain.search[0].endpoint, OPENSEARCH_PORT = "443", OPENSEARCH_TLS = "true" } : {},
+    var.mq.create ? { RABBITMQ_HOST = local.mq_host, RABBITMQ_PORT = "5671", RABBITMQ_VHOST = "/", RABBITMQ_SSL = "true" } : {},
   )
 
   container_secrets = merge(
     {
-      DATABASE_USER     = "${aws_secretsmanager_secret.database.arn}:username::"
-      DATABASE_PASSWORD = "${aws_secretsmanager_secret.database.arn}:password::"
+      MARIADB_USER     = "${aws_secretsmanager_secret.database.arn}:username::"
+      MARIADB_PASSWORD = "${aws_secretsmanager_secret.database.arn}:password::"
+      CRYPT_KEY        = "${aws_secretsmanager_secret.magento.arn}:crypt_key::"
+      GRAPHQL_ID_SALT  = "${aws_secretsmanager_secret.magento.arn}:graphql_id_salt::"
     },
-    var.cache.create ? { CACHE_PASSWORD = "${aws_secretsmanager_secret.cache[0].arn}:password::" } : {},
+    var.cache.create ? { VALKEY_PASSWORD = "${aws_secretsmanager_secret.cache[0].arn}:password::" } : {},
     var.search.create ? {
       OPENSEARCH_USER     = "${aws_secretsmanager_secret.search[0].arn}:username::"
       OPENSEARCH_PASSWORD = "${aws_secretsmanager_secret.search[0].arn}:password::"
@@ -48,7 +52,7 @@ output "container_secrets" {
 output "secret_arns" {
   description = "Secrets Manager secrets by service."
   value = merge(
-    { database = aws_secretsmanager_secret.database.arn },
+    { database = aws_secretsmanager_secret.database.arn, magento = aws_secretsmanager_secret.magento.arn },
     var.cache.create ? { cache = aws_secretsmanager_secret.cache[0].arn } : {},
     var.search.create ? { search = aws_secretsmanager_secret.search[0].arn } : {},
     var.mq.create ? { mq = aws_secretsmanager_secret.mq[0].arn } : {},

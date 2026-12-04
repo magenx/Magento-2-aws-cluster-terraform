@@ -309,15 +309,17 @@ Progress:
   parameters. Alarms carry the dimensions their metrics publish: instance
   identifiers, cache node ids, domain name with account id (R14). The unit
   outputs `container_environment` and `container_secrets` for the created
-  services only (R6). The variable names change: `DATABASE_HOST`,
-  `DATABASE_READER_HOST`, `DATABASE_PORT`, `DATABASE_NAME`,
-  `DATABASE_USER`, `DATABASE_PASSWORD`, `<CLUSTER>_HOST` per Valkey group
-  (`SESSION_HOST`, `CACHE_HOST`), `CACHE_PORT`, `CACHE_TLS`,
-  `CACHE_PASSWORD`, `OPENSEARCH_HOST`, `OPENSEARCH_PORT`,
-  `OPENSEARCH_USER`, `OPENSEARCH_PASSWORD`, `RABBITMQ_HOST`,
-  `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD`. The image
-  entrypoints must read these instead of `AURORA_*` and the other old
-  names, and connect to Valkey over TLS.
+  services only (R6), with the names the container images read (see
+  *Container images and media in S3*): `MARIADB_HOST`,
+  `MARIADB_READER_HOST`, `MARIADB_PORT`, `MARIADB_DATABASE`,
+  `MARIADB_USER`, `MARIADB_PASSWORD`, `VALKEY_<GROUP>_HOST` per Valkey
+  group (`VALKEY_SESSION_HOST`, `VALKEY_CACHE_HOST`), `VALKEY_PORT`,
+  `VALKEY_TLS`, `VALKEY_PASSWORD`, `OPENSEARCH_HOST`, `OPENSEARCH_PORT`,
+  `OPENSEARCH_TLS`, `OPENSEARCH_USER`, `OPENSEARCH_PASSWORD`,
+  `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_VHOST`, `RABBITMQ_SSL`,
+  `RABBITMQ_USER`, `RABBITMQ_PASSWORD`. A `<name_prefix>/magento` secret
+  holds the Magento encryption key and GraphQL ID salt (`CRYPT_KEY`,
+  `GRAPHQL_ID_SALT`), generated once.
 - [x] `edge`: internal ALB as a CloudFront VPC origin, reachable only
   from the CloudFront origin-facing prefix list on 443, so the plain HTTP
   listener and the shared secret header are gone. Invalid headers dropped,
@@ -338,13 +340,16 @@ Progress:
   launch, so plans do not drift, and instance refresh replaces the
   scale-in protected instances (R15). Instances use IMDSv2, and tasks
   cannot reach the instance credentials; Spot capacity above an on-demand
-  base when `asg.spot` is set. Varnish sits behind the ALB and reaches the
-  backend as `backend` through Service Connect (R1). Every container gets
-  `PROJECT` and `ENVIRONMENT` (R5); backend containers get the data hosts
-  and secrets and the SMTP credentials (R6) and mount the EFS access
-  points over TLS with the task role (R4). A `cron` service on the backend
-  fleet runs Magento cron, which also starts the queue consumers (R18); its
-  command depends on the backend image. Limits are set on the task only,
+  base when `asg.spot` is set. A service runs one or more containers in
+  one task (the backend is nginx and php-fpm); Varnish sits behind the ALB
+  and reaches nginx as `nginx` through Service Connect (R1), and Magento
+  purges Varnish as `varnish`. Every container gets `PROJECT`,
+  `ENVIRONMENT`, `BRAND` and `DOMAIN` (R5); app containers get the data
+  hosts and secrets and the SMTP credentials (R6); `mount_efs` containers
+  mount the EFS access points over TLS with the task role (R4). A `cron`
+  service on the backend fleet runs Magento cron, which also starts the
+  queue consumers (R18). Tasks without a service (`ecs.task`) are run on
+  demand, such as the Magento CLI. Limits are set on the task only,
   so the Service Connect proxy fits. Task count follows CPU; alarms carry
   ClusterName and ServiceName (R14). The foundation roles are now keyed by
   fleet (`ecs.fleet`), and `cron` uses the backend roles.
@@ -360,8 +365,45 @@ Progress:
   mount needs it; the events role may start this project only, and the
   CodeBuild role may redeploy only the backend services (S8). Undeliverable
   events go to an encrypted dead-letter queue with a policy for this rule
-  and an alarm (R16). Database upgrades (`setup:upgrade`) are not part of
-  the build: run them as a one-off task from the new release.
+  and an alarm (R16). With `release.setup` the build runs `setup:upgrade
+  --keep-generated` in the `magento` task after the switch and before the
+  redeploy; if it fails, `current` points back at the previous release and
+  nothing is redeployed.
+
+### Container images and media in S3 (Terraform side) — done
+
+The services run the images of `magenx/Magento-2-docker-configuration`,
+pushed to this environment's ECR repositories (`php`, `nginx`, `varnish`,
+`cron`, `magento`) by that repository's workflows (`image_push`).
+
+- Media is Magento remote storage on the media bucket: the app containers
+  get `REMOTE_STORAGE_DRIVER=aws-s3`, `REMOTE_STORAGE_BUCKET` and
+  `REMOTE_STORAGE_REGION`, and the backend task role reads and writes the
+  bucket, object ACLs included. CloudFront serves `/media/*` from the
+  bucket, so no container shares a media volume.
+- `magento.root_path` is `MAGENTO_ROOT_PATH` of the images
+  (`/opt/<brand>/magento`); the EFS access points mount under it with the
+  user of the hardened images (65532), and the release build mounts them at
+  the same paths, so `public/current` resolves in both.
+- Varnish is one task: Service Connect sends a purge to one Varnish task.
+  More Varnish tasks need a purge fan-out first.
+
+Still to change in the docker configuration repository:
+
+- `env.php` reads the hosts, ports and TLS settings from the environment
+  above instead of the compose host names, and `VALKEY_PASSWORD` instead
+  of `REDIS_PASSWORD`; it configures remote storage from
+  `REMOTE_STORAGE_*`.
+- nginx listens on port 80 on all addresses and passes PHP to
+  `127.0.0.1:9000`, uses the VPC resolver (`169.254.169.253`), logs to
+  stdout and stderr, and drops the imgproxy `/media/` rule.
+- The Varnish purge ACL admits `127.0.0.1` (the Service Connect proxy),
+  which it does today.
+- Images are built for ARM64 (`ecs.cpu_architecture`) and pushed to ECR.
+- Versions match the AWS services: OpenSearch 3.x in the images against
+  `search.engine_version`, RabbitMQ 4.x against `mq.engine_version`.
+- Resized catalog images are written to S3 by Magento; run
+  `catalog:images:resize` in the `magento` task after the first import.
 
 ### Phase 3: CI pipeline (1 to 2 PRs)
 

@@ -37,7 +37,7 @@ variables {
   project           = "magenx-cloud"
   environment       = "developer"
   release           = { key_prefix = "releases/" }
-  app_root          = "/home/magenx"
+  app_root          = "/opt/magenx/magento"
   redeploy_services = ["backend", "cron"]
   kms_key_arn       = "arn:aws:kms:eu-west-1:111111111111:key/00000000-0000-0000-0000-000000000000"
   alarm_topic_arn   = "arn:aws:sns:eu-west-1:111111111111:magenx-cloud-developer-devops"
@@ -58,6 +58,16 @@ variables {
     }
   }
   cluster_name = "magenx-cloud-developer"
+  one_off_tasks = {
+    magento = {
+      family             = "magenx-cloud-developer-magento"
+      capacity_provider  = "magenx-cloud-developer-backend"
+      subnet_ids         = ["subnet-a"]
+      security_group_id  = "sg-backend"
+      task_role_arn      = "arn:aws:iam::111111111111:role/magenx-cloud-developer-backend-task"
+      execution_role_arn = "arn:aws:iam::111111111111:role/magenx-cloud-developer-backend-execution"
+    }
+  }
 }
 
 run "defaults" {
@@ -91,6 +101,39 @@ run "defaults" {
     condition     = aws_cloudwatch_log_group.build.name == "/aws/codebuild/magenx-cloud-developer-release" && aws_iam_role.events.name == "magenx-cloud-developer-release-events"
     error_message = "R16: names carry name_prefix; the log group matches the foundation CodeBuild logs grant."
   }
+  assert {
+    condition     = { for variable in one(aws_codebuild_project.release.environment).environment_variable : variable.name => variable.value }["SETUP_TASK"] == ""
+    error_message = "Without release.setup the build runs no setup task."
+  }
+}
+
+run "setup_task" {
+  command = apply
+
+  variables {
+    release = { key_prefix = "releases/", setup = {} }
+  }
+
+  assert {
+    condition     = { for variable in one(aws_codebuild_project.release.environment).environment_variable : variable.name => variable.value }["SETUP_TASK"] == "magenx-cloud-developer-magento"
+    error_message = "release.setup runs the magento task by default."
+  }
+  assert {
+    condition = jsondecode({ for variable in one(aws_codebuild_project.release.environment).environment_variable : variable.name => variable.value }["SETUP_OVERRIDES"]) == {
+      containerOverrides = [{ name = "magento", command = ["setup:upgrade", "--keep-generated"] }]
+    }
+    error_message = "The setup task runs setup:upgrade --keep-generated in the magento container."
+  }
+  assert {
+    condition = jsondecode({ for variable in one(aws_codebuild_project.release.environment).environment_variable : variable.name => variable.value }["SETUP_NETWORK"]).awsvpcConfiguration == {
+      subnets = ["subnet-a"], securityGroups = ["sg-backend"], assignPublicIp = "DISABLED"
+    }
+    error_message = "The setup task runs in the backend subnets and security group."
+  }
+  assert {
+    condition     = strcontains(one(aws_codebuild_project.release.source).buildspec, "aws ecs run-task") && strcontains(one(aws_codebuild_project.release.source).buildspec, "current points back at")
+    error_message = "The buildspec runs the setup task and rolls current back when it fails."
+  }
 }
 
 run "rejects_bad_input" {
@@ -102,4 +145,14 @@ run "rejects_bad_input" {
   }
 
   expect_failures = [var.release, var.efs]
+}
+
+run "rejects_unknown_setup_task" {
+  command = plan
+
+  variables {
+    release = { setup = { task = "cli" } }
+  }
+
+  expect_failures = [var.release]
 }

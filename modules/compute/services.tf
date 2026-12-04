@@ -1,15 +1,19 @@
 ////////////////////////////////////////////////////////[ ECS SERVICES ]//////////////////////////////////////////////////
 
 # # ---------------------------------------------------------------------------------------------------------------------#
-# Task definitions and services.
-# - Every container gets PROJECT and ENVIRONMENT (R5: the old Varnish task read a PROJECT parameter nobody created).
-# - Backend containers get the data unit's hosts and secrets, and the SMTP credentials, for the services that
-#   exist (R6), and mount the EFS access points over TLS with the task role (R4).
-# - A backend service with a command (cron) runs Magento cron, which also starts the queue consumers (R18).
-# - Limits are set on the task only, so the Service Connect proxy shares them with the container.
+# Task definitions, for the services and for the tasks run on demand (the Magento CLI).
+# - Every container gets PROJECT, ENVIRONMENT, BRAND and DOMAIN (R5: the old Varnish task read a PROJECT parameter
+#   nobody created). The images read BRAND and DOMAIN; Varnish sends DOMAIN as the backend host header.
+# - app containers (php, cron, magento) get the data unit's hosts and secrets, the Magento keys and the SMTP
+#   credentials, for the services that exist (R6), plus Magento remote storage on the media bucket: product and
+#   CMS media live in S3 and CloudFront serves them under /media/, so no container shares a media volume.
+# - mount_efs containers mount the EFS access points over TLS with the task role (R4) under app_root, the
+#   MAGENTO_ROOT_PATH of the images, and work in the current release.
+# - Limits are set on the task only, so the containers and the Service Connect proxy share them.
 # # ---------------------------------------------------------------------------------------------------------------------#
 locals {
   service_subnets = var.asg.multi_az ? var.network.private_subnet_ids : [var.network.primary_private_subnet_id]
+  current_symlink = "public/current"
 
   smtp_secrets = var.smtp_secret_arn == null ? {} : {
     SMTP_HOST     = "${var.smtp_secret_arn}:host::"
@@ -18,25 +22,70 @@ locals {
     SMTP_PASSWORD = "${var.smtp_secret_arn}:password::"
   }
 
+  base_environment = {
+    PROJECT     = local.name_prefix
+    ENVIRONMENT = var.environment
+    BRAND       = var.brand
+    DOMAIN      = var.domain
+  }
+
+  path_environment = {
+    MAGENTO_ROOT_PATH = var.app_root
+    CURRENT_SYMLINK   = local.current_symlink
+  }
+
+  app_environment = merge(var.container_environment, {
+    REMOTE_STORAGE_DRIVER = "aws-s3"
+    REMOTE_STORAGE_BUCKET = var.media_bucket
+    REMOTE_STORAGE_REGION = local.region
+  }, var.app_environment)
+
+  # Services and tasks share the task definition code; tasks have no service, so no counts and no endpoints.
+  definitions = merge(
+    { for name, service in var.services : name => merge(service, { service = true }) },
+    { for name, task in var.tasks : name => merge(task, {
+      service         = false
+      desired_count   = 0
+      min_count       = 0
+      max_count       = 0
+      cpu_target      = 0
+      load_balancer   = null
+      service_connect = null
+    }) },
+  )
+
+  # A web service takes traffic (ALB or Service Connect): the new task starts before the old one stops.
+  # The others, such as cron, never run twice at once.
   services = {
     for name, service in var.services : name => merge(service, {
-      web         = service.command == null
-      backend     = service.kind == "backend"
-      environment = merge({ PROJECT = local.name_prefix, ENVIRONMENT = var.environment }, service.kind == "backend" ? var.container_environment : {}, service.environment)
-      secrets     = service.kind == "backend" ? merge(var.container_secrets, local.smtp_secrets) : {}
+      web = service.load_balancer != null || service.service_connect != null
     })
+  }
+
+  containers = {
+    for name, definition in local.definitions : name => {
+      for container_name, container in definition.containers : container_name => merge(container, {
+        environment = merge(
+          local.base_environment,
+          container.app || container.mount_efs ? local.path_environment : {},
+          container.app ? local.app_environment : {},
+          container.environment,
+        )
+        secrets = container.app ? merge(var.container_secrets, local.smtp_secrets) : {}
+      })
+    }
   }
 }
 
 resource "aws_cloudwatch_log_group" "service" {
-  for_each          = var.services
+  for_each          = local.definitions
   name              = "/aws/ecs/${local.name_prefix}/${each.key}"
   retention_in_days = var.cluster.log_retention_days
   kms_key_id        = var.kms_key_arn
 }
 
 resource "aws_ecs_task_definition" "this" {
-  for_each                 = local.services
+  for_each                 = local.definitions
   family                   = "${local.name_prefix}-${each.key}"
   requires_compatibilities = ["EC2"]
   network_mode             = "awsvpc"
@@ -51,7 +100,7 @@ resource "aws_ecs_task_definition" "this" {
   }
 
   dynamic "volume" {
-    for_each = each.value.backend ? var.efs.access_points : {}
+    for_each = anytrue([for container in values(each.value.containers) : container.mount_efs]) ? var.efs.access_points : {}
     content {
       name = volume.key
       efs_volume_configuration {
@@ -65,40 +114,51 @@ resource "aws_ecs_task_definition" "this" {
     }
   }
 
-  container_definitions = jsonencode([merge(
-    {
-      name                   = each.key
-      image                  = "${var.repository_urls[each.value.kind]}:${each.value.image_tag}"
-      essential              = true
-      readonlyRootFilesystem = each.value.readonly_root_filesystem
-      portMappings           = each.value.web ? [{ name = each.key, containerPort = each.value.port, protocol = "tcp" }] : []
-      environment            = [for name in sort(keys(each.value.environment)) : { name = name, value = each.value.environment[name] }]
-      secrets                = [for name in sort(keys(each.value.secrets)) : { name = name, valueFrom = each.value.secrets[name] }]
-      mountPoints = [for name in sort(keys(each.value.backend ? var.efs.access_points : {})) : {
-        sourceVolume  = name
-        containerPath = "${var.app_root}/${name}"
-        readOnly      = var.efs.access_points[name].read_only
-      }]
-      linuxParameters = {
-        initProcessEnabled = true
-        tmpfs = [for path in sort(keys(each.value.tmpfs)) : {
-          containerPath = path
-          size          = each.value.tmpfs[path].size
-          mountOptions  = each.value.tmpfs[path].mount_options
+  container_definitions = jsonencode([
+    for name in sort(keys(local.containers[each.key])) : merge(
+      {
+        name                   = name
+        image                  = "${var.repository_urls[local.containers[each.key][name].image]}:${local.containers[each.key][name].image_tag}"
+        essential              = local.containers[each.key][name].essential
+        readonlyRootFilesystem = local.containers[each.key][name].readonly_root_filesystem
+        portMappings = local.containers[each.key][name].port == null ? [] : [{
+          name          = name
+          containerPort = local.containers[each.key][name].port
+          protocol      = "tcp"
         }]
-      }
-      logConfiguration = {
-        logDriver = "awslogs"
-        options = {
-          awslogs-group         = aws_cloudwatch_log_group.service[each.key].name
-          awslogs-region        = local.region
-          awslogs-stream-prefix = each.key
+        environment = [for key in sort(keys(local.containers[each.key][name].environment)) : { name = key, value = local.containers[each.key][name].environment[key] }]
+        secrets     = [for key in sort(keys(local.containers[each.key][name].secrets)) : { name = key, valueFrom = local.containers[each.key][name].secrets[key] }]
+        mountPoints = [for volume in sort(keys(local.containers[each.key][name].mount_efs ? var.efs.access_points : {})) : {
+          sourceVolume  = volume
+          containerPath = "${var.app_root}/${volume}"
+          readOnly      = var.efs.access_points[volume].read_only
+        }]
+        dependsOn = [for container in sort(keys(local.containers[each.key][name].depends_on)) : {
+          containerName = container
+          condition     = local.containers[each.key][name].depends_on[container]
+        }]
+        linuxParameters = {
+          initProcessEnabled = true
+          tmpfs = [for path in sort(keys(local.containers[each.key][name].tmpfs)) : {
+            containerPath = path
+            size          = local.containers[each.key][name].tmpfs[path].size
+            mountOptions  = local.containers[each.key][name].tmpfs[path].mount_options
+          }]
         }
-      }
-    },
-    each.value.command == null ? {} : { command = each.value.command },
-    each.value.backend && var.working_directory != null ? { workingDirectory = var.working_directory } : {},
-  )])
+        logConfiguration = {
+          logDriver = "awslogs"
+          options = {
+            awslogs-group         = aws_cloudwatch_log_group.service[each.key].name
+            awslogs-region        = local.region
+            awslogs-stream-prefix = each.key
+          }
+        }
+      },
+      local.containers[each.key][name].entrypoint == null ? {} : { entryPoint = local.containers[each.key][name].entrypoint },
+      local.containers[each.key][name].command == null ? {} : { command = local.containers[each.key][name].command },
+      local.containers[each.key][name].mount_efs ? { workingDirectory = "${var.app_root}/${local.current_symlink}" } : {},
+    )
+  ])
 }
 
 resource "aws_ecs_service" "this" {
@@ -111,10 +171,9 @@ resource "aws_ecs_service" "this" {
   enable_ecs_managed_tags = true
   propagate_tags          = "SERVICE"
 
-  # A command service such as cron never runs twice at once; the others start the new task before stopping the old.
   deployment_minimum_healthy_percent = each.value.web ? 100 : 0
   deployment_maximum_percent         = each.value.web ? 200 : 100
-  health_check_grace_period_seconds  = each.value.kind == "varnish" ? 60 : null
+  health_check_grace_period_seconds  = each.value.load_balancer != null ? 60 : null
 
   capacity_provider_strategy {
     capacity_provider = aws_ecs_capacity_provider.this[each.value.kind].name
@@ -133,30 +192,29 @@ resource "aws_ecs_service" "this" {
   }
 
   dynamic "load_balancer" {
-    for_each = each.value.kind == "varnish" ? [1] : []
+    for_each = each.value.load_balancer == null ? [] : [each.value.load_balancer]
     content {
       target_group_arn = var.target_group_arn
-      container_name   = each.key
-      container_port   = each.value.port
+      container_name   = load_balancer.value.container
+      container_port   = load_balancer.value.port
     }
   }
 
-  # Varnish is a client; the backend web service is "backend:<port>" for every client in the namespace.
-  dynamic "service_connect_configuration" {
-    for_each = each.value.web ? [1] : []
-    content {
-      enabled   = true
-      namespace = aws_service_discovery_http_namespace.this.arn
+  # Every service is a Service Connect client. A service with service_connect is also reachable by its alias from the
+  # others: nginx:80 for Varnish, varnish:80 for Magento cache purges. Service Connect sends each connection to one
+  # task, so a purge reaches one Varnish task: run more than one only with a purge fan-out in front.
+  service_connect_configuration {
+    enabled   = true
+    namespace = aws_service_discovery_http_namespace.this.arn
 
-      dynamic "service" {
-        for_each = each.value.backend ? [1] : []
-        content {
-          port_name      = each.key
-          discovery_name = "backend"
-          client_alias {
-            dns_name = "backend"
-            port     = each.value.port
-          }
+    dynamic "service" {
+      for_each = each.value.service_connect == null ? [] : [each.value.service_connect]
+      content {
+        port_name      = service.value.container
+        discovery_name = service.value.alias
+        client_alias {
+          dns_name = service.value.alias
+          port     = service.value.port
         }
       }
     }

@@ -3,6 +3,7 @@
 # # ---------------------------------------------------------------------------------------------------------------------#
 # Every security group of the environment, so rules that reference each other stay in one unit.
 # Traffic path: CloudFront (VPC origin) -> alb:443 -> varnish:80 -> backend:80 -> data stores.
+# Magento (backend) purges Varnish on varnish:80 through Service Connect.
 # Data stores admit only the backend tasks (S7). The backend tasks reach the data stores and the internet on
 # backend_egress_ports (R2). Terraform removes the default allow-all egress rule from every group.
 # # ---------------------------------------------------------------------------------------------------------------------#
@@ -26,21 +27,23 @@ locals {
 
   # source: another group of this unit; prefix_list or cidr: anything else.
   ingress_rules = {
-    alb_https_from_cloudfront = { group = "alb", port = 443, prefix_list = data.aws_ec2_managed_prefix_list.cloudfront.id }
-    varnish_http_from_alb     = { group = "varnish", port = 80, source = "alb" }
-    backend_http_from_varnish = { group = "backend", port = 80, source = "varnish" }
-    database_from_backend     = { group = "database", port = var.database_port, source = "backend" }
-    cache_from_backend        = { group = "cache", port = 6379, source = "backend" }
-    search_from_backend       = { group = "search", port = 443, source = "backend" }
-    mq_amqps_from_backend     = { group = "mq", port = 5671, source = "backend" }
-    mq_console_from_backend   = { group = "mq", port = 443, source = "backend" }
-    efs_from_backend          = { group = "efs", port = 2049, source = "backend" }
-    efs_from_codebuild        = { group = "efs", port = 2049, source = "codebuild" }
+    alb_https_from_cloudfront  = { group = "alb", port = 443, prefix_list = data.aws_ec2_managed_prefix_list.cloudfront.id }
+    varnish_http_from_alb      = { group = "varnish", port = 80, source = "alb" }
+    backend_http_from_varnish  = { group = "backend", port = 80, source = "varnish" }
+    varnish_purge_from_backend = { group = "varnish", port = 80, source = "backend" }
+    database_from_backend      = { group = "database", port = var.database_port, source = "backend" }
+    cache_from_backend         = { group = "cache", port = 6379, source = "backend" }
+    search_from_backend        = { group = "search", port = 443, source = "backend" }
+    mq_amqps_from_backend      = { group = "mq", port = 5671, source = "backend" }
+    mq_console_from_backend    = { group = "mq", port = 443, source = "backend" }
+    efs_from_backend           = { group = "efs", port = 2049, source = "backend" }
+    efs_from_codebuild         = { group = "efs", port = 2049, source = "codebuild" }
   }
 
   egress_rules = {
     alb_to_varnish      = { group = "alb", port = 80, source = "varnish" }
     varnish_to_backend  = { group = "varnish", port = 80, source = "backend" }
+    backend_to_varnish  = { group = "backend", port = 80, source = "varnish" }
     backend_to_database = { group = "backend", port = var.database_port, source = "database" }
     backend_to_cache    = { group = "backend", port = 6379, source = "cache" }
     backend_to_mq       = { group = "backend", port = 5671, source = "mq" }

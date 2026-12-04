@@ -4,11 +4,30 @@
 # Release deployment: an upload to the releases bucket starts the CodeBuild project through EventBridge. The old chain
 # went through an SSM Automation document whose EventBridge target was the document ARN, which cannot start an
 # automation (B8), and whose fixed name collided between environments (R16); EventBridge now starts the build itself.
-# The build unpacks the release on EFS, switches the current symlink atomically and redeploys the backend services
-# (R17), with the buildspec in this module (B2: the old one never existed).
+# The build unpacks the release on EFS, switches the current symlink atomically, runs the setup task (Magento
+# setup:upgrade) as a one-off ECS task and redeploys the backend services (R17), with the buildspec in this module
+# (B2: the old one never existed).
 # # ---------------------------------------------------------------------------------------------------------------------#
 locals {
   project_name = "${local.name_prefix}-release"
+
+  setup = var.release.setup == null ? null : merge(var.one_off_tasks[var.release.setup.task], {
+    container = coalesce(var.release.setup.container, var.release.setup.task)
+    command   = var.release.setup.command
+  })
+
+  # JSON for aws ecs run-task, so the buildspec does no quoting.
+  setup_environment = local.setup == null ? { SETUP_TASK = "" } : {
+    SETUP_TASK      = local.setup.family
+    SETUP_CONTAINER = local.setup.container
+    SETUP_CAPACITY  = jsonencode([{ capacityProvider = local.setup.capacity_provider, weight = 1 }])
+    SETUP_NETWORK = jsonencode({ awsvpcConfiguration = {
+      subnets        = local.setup.subnet_ids
+      securityGroups = [local.setup.security_group_id]
+      assignPublicIp = "DISABLED"
+    } })
+    SETUP_OVERRIDES = jsonencode({ containerOverrides = [{ name = local.setup.container, command = local.setup.command }] })
+  }
 }
 
 resource "aws_cloudwatch_log_group" "build" {
@@ -42,7 +61,7 @@ resource "aws_codebuild_project" "release" {
     privileged_mode = true
 
     dynamic "environment_variable" {
-      for_each = {
+      for_each = merge(local.setup_environment, {
         RELEASE_FILE          = ""
         RELEASE_BUCKET        = var.releases_bucket.name
         KEY_PREFIX            = var.release.key_prefix
@@ -53,7 +72,7 @@ resource "aws_codebuild_project" "release" {
         RELEASES_ACCESS_POINT = var.efs.access_points["releases"].id
         CLUSTER               = var.cluster_name
         REDEPLOY_SERVICES     = join(" ", var.redeploy_services)
-      }
+      })
       content {
         name  = environment_variable.key
         value = environment_variable.value
@@ -83,6 +102,40 @@ data "aws_iam_policy_document" "codebuild" {
     sid       = "RedeployBackend"
     actions   = ["ecs:UpdateService"]
     resources = [for service in var.redeploy_services : "arn:${local.partition}:ecs:${local.region}:${local.account_id}:service/${var.cluster_name}/${service}"]
+  }
+  dynamic "statement" {
+    for_each = local.setup == null ? [] : [local.setup]
+    content {
+      sid       = "RunSetupTask"
+      actions   = ["ecs:RunTask"]
+      resources = ["arn:${local.partition}:ecs:${local.region}:${local.account_id}:task-definition/${statement.value.family}:*"]
+      condition {
+        test     = "ArnEquals"
+        variable = "ecs:cluster"
+        values   = ["arn:${local.partition}:ecs:${local.region}:${local.account_id}:cluster/${var.cluster_name}"]
+      }
+    }
+  }
+  dynamic "statement" {
+    for_each = local.setup == null ? [] : [local.setup]
+    content {
+      sid       = "WatchSetupTask"
+      actions   = ["ecs:DescribeTasks"]
+      resources = ["arn:${local.partition}:ecs:${local.region}:${local.account_id}:task/${var.cluster_name}/*"]
+    }
+  }
+  dynamic "statement" {
+    for_each = local.setup == null ? [] : [local.setup]
+    content {
+      sid       = "PassSetupTaskRoles"
+      actions   = ["iam:PassRole"]
+      resources = [statement.value.task_role_arn, statement.value.execution_role_arn]
+      condition {
+        test     = "StringEquals"
+        variable = "iam:PassedToService"
+        values   = ["ecs-tasks.amazonaws.com"]
+      }
+    }
   }
   statement {
     sid       = "FindMountTargets"

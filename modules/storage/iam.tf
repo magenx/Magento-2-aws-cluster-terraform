@@ -2,6 +2,8 @@
 
 # # ---------------------------------------------------------------------------------------------------------------------#
 # Permissions for the roles from foundation, attached here because this unit owns the buckets.
+# The backend task role is Magento remote storage (aws-s3) on the media bucket: Flysystem reads object ACLs to
+# report visibility and writes them with ACL "private".
 # # ---------------------------------------------------------------------------------------------------------------------#
 data "aws_iam_policy_document" "backend_media" {
   statement {
@@ -11,7 +13,7 @@ data "aws_iam_policy_document" "backend_media" {
   }
   statement {
     sid       = "ReadWriteMedia"
-    actions   = ["s3:GetObject", "s3:PutObject", "s3:PutObjectAcl", "s3:DeleteObject"]
+    actions   = ["s3:GetObject", "s3:GetObjectAcl", "s3:PutObject", "s3:PutObjectAcl", "s3:DeleteObject"]
     resources = ["${aws_s3_bucket.this["media"].arn}/*"]
   }
 }

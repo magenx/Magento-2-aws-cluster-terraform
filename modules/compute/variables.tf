@@ -69,24 +69,36 @@ variable "fleets" {
 
 variable "services" {
   description = <<-EOT
-    ECS services. kind picks the image, roles, security group and fleet. A varnish service sits behind the ALB and
-    reaches the backend through Service Connect. A backend service without command serves HTTP as "backend" in
-    Service Connect; with command it runs that instead, for example Magento cron, and gets no port.
+    ECS services. kind picks the fleet, the task and execution roles and the security group: varnish or backend.
+    Each service runs one task with one or more containers that share localhost, for example nginx and php-fpm.
+    load_balancer puts a container behind the ALB (Varnish). service_connect makes a container reachable by alias
+    from the other services, for example nginx for Varnish and varnish for Magento cache purges. Services with
+    neither, such as cron, never run twice at once.
   EOT
   type = map(object({
-    kind                     = string
-    image_tag                = optional(string, "latest")
-    port                     = optional(number, 80)
-    cpu                      = number
-    memory                   = number
-    desired_count            = optional(number, 1)
-    min_count                = optional(number, 1)
-    max_count                = optional(number, 1)
-    cpu_target               = optional(number, 70)
-    command                  = optional(list(string))
-    environment              = optional(map(string), {})
-    tmpfs                    = optional(map(object({ size = number, mount_options = optional(list(string), ["noatime"]) })), {})
-    readonly_root_filesystem = optional(bool, true)
+    kind            = string
+    cpu             = number
+    memory          = number
+    desired_count   = optional(number, 1)
+    min_count       = optional(number, 1)
+    max_count       = optional(number, 1)
+    cpu_target      = optional(number, 70)
+    load_balancer   = optional(object({ container = string, port = number }))
+    service_connect = optional(object({ container = string, port = number, alias = string }))
+    containers = map(object({
+      image                    = string
+      image_tag                = optional(string, "latest")
+      essential                = optional(bool, true)
+      port                     = optional(number)
+      entrypoint               = optional(list(string))
+      command                  = optional(list(string))
+      environment              = optional(map(string), {})
+      app                      = optional(bool, false)
+      mount_efs                = optional(bool, false)
+      depends_on               = optional(map(string), {})
+      tmpfs                    = optional(map(object({ size = number, mount_options = optional(list(string), ["noatime"]) })), {})
+      readonly_root_filesystem = optional(bool, true)
+    }))
   }))
 
   validation {
@@ -107,12 +119,82 @@ variable "services" {
     error_message = "Each service needs min_count <= desired_count <= max_count."
   }
   validation {
-    condition     = length([for service in values(var.services) : service if service.kind == "backend" && service.command == null]) <= 1
-    error_message = "Only one backend service can serve HTTP: it is the backend in Service Connect."
+    condition = alltrue(flatten([for service in values(var.services) : [
+      for endpoint in [service.load_balancer, service.service_connect] :
+      endpoint == null ? true : try(service.containers[endpoint.container].port == endpoint.port, false)
+    ]]))
+    error_message = "load_balancer and service_connect name a container of the service and that container's port."
   }
   validation {
-    condition     = alltrue([for service in values(var.services) : service.kind == "backend" || service.command == null])
-    error_message = "command is for backend services only."
+    condition = alltrue(flatten([for item in values(var.services) : [
+      for container in values(item.containers) : contains(keys(var.repository_urls), container.image)
+    ]]))
+    error_message = "Every container image names an ECR repository (ecr.repository)."
+  }
+  validation {
+    condition = alltrue(flatten([for item in values(var.services) : [
+      for container in values(item.containers) : [
+        for name, condition in container.depends_on :
+        contains(keys(item.containers), name) && contains(["START", "COMPLETE", "SUCCESS", "HEALTHY"], condition)
+      ]
+    ]]))
+    error_message = "depends_on names a container of the same task and START, COMPLETE, SUCCESS or HEALTHY."
+  }
+  validation {
+    condition     = alltrue([for item in values(var.services) : anytrue([for container in values(item.containers) : container.essential])])
+    error_message = "Every task needs at least one essential container."
+  }
+}
+
+variable "tasks" {
+  description = "Task definitions without a service, run on demand: for example the Magento CLI for setup:upgrade. Same fields as services."
+  type = map(object({
+    kind   = string
+    cpu    = number
+    memory = number
+    containers = map(object({
+      image                    = string
+      image_tag                = optional(string, "latest")
+      essential                = optional(bool, true)
+      port                     = optional(number)
+      entrypoint               = optional(list(string))
+      command                  = optional(list(string))
+      environment              = optional(map(string), {})
+      app                      = optional(bool, false)
+      mount_efs                = optional(bool, false)
+      depends_on               = optional(map(string), {})
+      tmpfs                    = optional(map(object({ size = number, mount_options = optional(list(string), ["noatime"]) })), {})
+      readonly_root_filesystem = optional(bool, true)
+    }))
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for task in values(var.tasks) : contains(["varnish", "backend"], task.kind)])
+    error_message = "tasks.<name>.kind must be varnish or backend."
+  }
+  validation {
+    condition     = length(setintersection(keys(var.tasks), keys(var.services))) == 0
+    error_message = "A task and a service cannot share a name."
+  }
+  validation {
+    condition = alltrue(flatten([for item in values(var.tasks) : [
+      for container in values(item.containers) : contains(keys(var.repository_urls), container.image)
+    ]]))
+    error_message = "Every container image names an ECR repository (ecr.repository)."
+  }
+  validation {
+    condition = alltrue(flatten([for item in values(var.tasks) : [
+      for container in values(item.containers) : [
+        for name, condition in container.depends_on :
+        contains(keys(item.containers), name) && contains(["START", "COMPLETE", "SUCCESS", "HEALTHY"], condition)
+      ]
+    ]]))
+    error_message = "depends_on names a container of the same task and START, COMPLETE, SUCCESS or HEALTHY."
+  }
+  validation {
+    condition     = alltrue([for item in values(var.tasks) : anytrue([for container in values(item.containers) : container.essential])])
+    error_message = "Every task needs at least one essential container."
   }
 }
 
@@ -130,15 +212,35 @@ variable "alarms" {
 }
 
 variable "app_root" {
-  description = "Directory in the backend containers where the EFS access points are mounted, one subdirectory each."
+  description = "MAGENTO_ROOT_PATH of the images: containers with mount_efs mount the EFS access points here, one subdirectory each, and work in <app_root>/public/current."
   type        = string
-  default     = "/home/magento"
+  default     = "/opt/magento"
+
+  validation {
+    condition     = can(regex("^/[A-Za-z0-9._/-]+[^/]$", var.app_root))
+    error_message = "app_root is an absolute path without a trailing slash."
+  }
 }
 
-variable "working_directory" {
-  description = "Working directory of the backend containers. Null keeps the image default."
+variable "brand" {
+  description = "BRAND of the images: Magento cache and index prefixes, RabbitMQ and OpenSearch names in the compose stack."
   type        = string
-  default     = null
+}
+
+variable "domain" {
+  description = "DOMAIN of the images: the Varnish backend host header and Magento downloadable domains."
+  type        = string
+}
+
+variable "app_environment" {
+  description = "Extra environment for the app containers, for example ADMIN_PATH."
+  type        = map(string)
+  default     = {}
+}
+
+variable "media_bucket" {
+  description = "Media bucket (storage): Magento remote storage (aws-s3) with the task role, served by CloudFront under /media/."
+  type        = string
 }
 
 # ---- From other units -------------------------------------------------------------------------------------------------
@@ -176,7 +278,7 @@ variable "network" {
 }
 
 variable "repository_urls" {
-  description = "ECR repository URL by image name (registry): one per service kind."
+  description = "ECR repository URL by image name (registry): containers name their image here."
   type        = map(string)
 }
 

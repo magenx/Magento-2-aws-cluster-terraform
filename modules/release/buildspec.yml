@@ -27,8 +27,34 @@ phases:
       - tar -xzf /tmp/release.tar.gz --no-same-owner -C "$APP_ROOT/releases/.$RELEASE_NAME"
       - mv -T "$APP_ROOT/releases/.$RELEASE_NAME" "$APP_ROOT/releases/$RELEASE_NAME"
       # Atomic switch: a new symlink renamed over the old one.
+      - PREVIOUS_RELEASE="$(readlink "$APP_ROOT/public/current" || true)"
       - ln -sfn "$APP_ROOT/releases/$RELEASE_NAME" "$APP_ROOT/public/.current"
       - mv -T "$APP_ROOT/public/.current" "$APP_ROOT/public/current"
+      # Setup task (Magento setup:upgrade) on the new release; on failure current goes back and nothing redeploys.
+      - |
+        if [[ -n "$SETUP_TASK" ]]; then
+          SETUP_EXIT=failed
+          TASK_ARN="$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$SETUP_TASK" --count 1 \
+            --capacity-provider-strategy "$SETUP_CAPACITY" --network-configuration "$SETUP_NETWORK" \
+            --overrides "$SETUP_OVERRIDES" --started-by release --query 'tasks[0].taskArn' --output text)" || TASK_ARN=""
+          if [[ "$TASK_ARN" == arn:* ]]; then
+            echo "Setup task $TASK_ARN"
+            for ATTEMPT in 1 2 3 4 5 6; do
+              aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK_ARN" && break
+            done
+            SETUP_EXIT="$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK_ARN" \
+              --query "tasks[0].containers[?name=='$SETUP_CONTAINER'].exitCode | [0]" --output text)"
+          fi
+          if [[ "$SETUP_EXIT" != "0" ]]; then
+            echo "Setup task failed (exit code: $SETUP_EXIT)"
+            if [[ -n "$PREVIOUS_RELEASE" ]]; then
+              ln -sfn "$PREVIOUS_RELEASE" "$APP_ROOT/public/.current"
+              mv -T "$APP_ROOT/public/.current" "$APP_ROOT/public/current"
+              echo "current points back at $PREVIOUS_RELEASE"
+            fi
+            exit 1
+          fi
+        fi
       - |
         for SERVICE in $REDEPLOY_SERVICES; do
           aws ecs update-service --cluster "$CLUSTER" --service "$SERVICE" --force-new-deployment --query service.serviceName --output text

@@ -157,23 +157,42 @@ alb:
 ecr:
   keep_images: 10
   repository:
-    backend:
+    php:
+      image_tag_mutability: "MUTABLE"
+      force_delete: true
+    nginx:
       image_tag_mutability: "MUTABLE"
       force_delete: true
     varnish:
+      image_tag_mutability: "MUTABLE"
+      force_delete: true
+    cron:
+      image_tag_mutability: "MUTABLE"
+      force_delete: true
+    magento:
       image_tag_mutability: "MUTABLE"
       force_delete: true
 
 # GitHub Actions jobs that push the images: the repository that builds them and
 # the GitHub environment of the push job (default <environment>-images).
 image_push:
-  repository: "magenx/Magento-2-aws-cluster-terraform"
+  repository: "magenx/Magento-2-docker-configuration"
   environment: "developer-images"
 
+# Magento in the containers. root_path is MAGENTO_ROOT_PATH of the images
+# (default /opt/<brand>/magento): the EFS access points mount under it and the
+# app runs from <root_path>/public/current. environment goes to the app
+# containers (php, cron, magento), for example ADMIN_PATH. Media is Magento
+# remote storage (aws-s3) on the media bucket, served by CloudFront under /media/.
+magento:
+  root_path: "/opt/magenx/magento"
+  environment: {}
+
 # ECS on EC2 (compute unit): one cluster, one Auto Scaling group and capacity
-# provider per fleet (varnish, backend). Services pick a fleet by kind. The
-# backend containers get the data hosts and secrets, mount the EFS access
-# points under /home/<brand>/ and run from /home/<brand>/public/current.
+# provider per fleet (varnish, backend). Services pick a fleet by kind and run
+# the images of ecr.repository. app containers get the data hosts and secrets;
+# mount_efs containers mount the EFS access points. load_balancer puts a
+# container behind the ALB; service_connect makes it reachable by alias.
 ecs:
   container_insights: "enabled"
   cpu_architecture: "ARM64"
@@ -193,34 +212,78 @@ ecs:
       max_size: 6
       volume_size: 30
   service:
+    # One task: Magento purges reach one Varnish task through Service Connect.
     varnish:
       kind: "varnish"
-      image_tag: "latest"
       cpu: 1024
       memory: 1536
       desired_count: 1
       min_count: 1
-      max_count: 2
-      environment:
-        VARNISH_SIZE: "768M"
-      tmpfs:
-        /var/lib/varnish/varnishd: { size: 256, mount_options: ["exec", "noatime", "nodiratime"] }
+      max_count: 1
+      load_balancer: { container: "varnish", port: 80 }
+      service_connect: { container: "varnish", port: 80, alias: "varnish" }
+      containers:
+        varnish:
+          image: "varnish"
+          port: 80
+          command: ["-F", "-a", ":80", "-T", "127.0.0.1:6082", "-f", "/etc/varnish/default.vcl", "-S", "/etc/varnish/secret", "-s", "malloc,768M", "-I", "/etc/varnish/varnish_params"]
+          tmpfs:
+            /var/lib/varnish/varnishd: { size: 256, mount_options: ["exec", "noatime", "nodiratime"] }
+    # nginx and php-fpm in one task: nginx passes PHP to 127.0.0.1:9000.
     backend:
       kind: "backend"
-      image_tag: "latest"
       cpu: 2048
       memory: 3072
       desired_count: 2
       min_count: 2
       max_count: 6
-    # Magento cron; it also starts the queue consumers. The command runs in
-    # the backend image, from the working directory above.
+      service_connect: { container: "nginx", port: 80, alias: "nginx" }
+      containers:
+        nginx:
+          image: "nginx"
+          port: 80
+          mount_efs: true
+          depends_on: { php: "START" }
+          tmpfs:
+            /tmp: { size: 64 }
+            /var/cache/nginx: { size: 256 }
+            /var/log/nginx: { size: 64 }
+        php:
+          image: "php"
+          app: true
+          mount_efs: true
+          entrypoint: ["php-fpm", "-F"]
+          tmpfs:
+            /tmp: { size: 256 }
+    # Magento cron (supercronic with the image crontab); it also starts the
+    # queue consumers.
     cron:
       kind: "backend"
-      image_tag: "latest"
       cpu: 512
       memory: 1024
-      command: ["/bin/sh", "-c", "while true; do php bin/magento cron:run; sleep 60; done"]
+      containers:
+        cron:
+          image: "cron"
+          app: true
+          mount_efs: true
+          entrypoint: ["/usr/local/bin/supercronic"]
+          command: ["/opt/magenx/magento/crontab"]
+          tmpfs:
+            /tmp: { size: 128 }
+  # Task definitions without a service. The release unit runs magento with
+  # setup:upgrade --keep-generated after each release (release.setup).
+  task:
+    magento:
+      kind: "backend"
+      cpu: 1024
+      memory: 2048
+      containers:
+        magento:
+          image: "magento"
+          app: true
+          mount_efs: true
+          tmpfs:
+            /tmp: { size: 256 }
   alarms:
     cpu: { metric_name: "CPUUtilization", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 85, evaluation_periods: 5 }
     memory: { metric_name: "MemoryUtilization", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 90, evaluation_periods: 5 }
@@ -258,30 +321,35 @@ s3:
       expire_days: 90
       force_destroy: true
 
+# EFS access points. 65532 is the user of the hardened images (php, nginx,
+# cron, magento), so files written through the access points belong to it.
 efs:
   public:
-    uid: "1000"
-    gid: "1001"
+    uid: "65532"
+    gid: "65532"
     permissions: "750"
     read_only: true
   shared:
-    uid: "1000"
-    gid: "1001"
+    uid: "65532"
+    gid: "65532"
     permissions: "770"
     read_only: false
   releases:
-    uid: "1000"
-    gid: "1001"
+    uid: "65532"
+    gid: "65532"
     permissions: "750"
     read_only: true
 
 # Release deployment (release unit): uploading <key_prefix><name>.tar.gz to the
 # releases bucket unpacks it on EFS as releases/<name>, switches
-# public/current to it and redeploys the backend services.
+# public/current to it, runs setup:upgrade in the magento task (ecs.task) and
+# redeploys the backend services. A failed setup:upgrade switches back.
 release:
   key_prefix: ""
   keep_releases: 5
   build_timeout: 30
+  setup:
+    task: "magento"
 
 # CloudFront (edge unit): pages go to Varnish uncached; static_paths are cached
 # from the ALB, media_paths from the media bucket.
