@@ -271,7 +271,14 @@ Progress:
   configuration set; the SMTP user limited to the domain, its credentials in
   Secrets Manager (S6); ECS task and execution roles, CodeBuild and SSM
   automation roles. The budget topic moved to the `account` unit.
-- [ ] `network`
+- [x] `network`: the `magenx/vpc` module, and all ten security groups with
+  their rules in one place. The ALB admits only the CloudFront origin-facing
+  prefix list; the data stores admit only the backend tasks (S7); RabbitMQ
+  on 5671 (R3); the backend reaches the internet on 443 and 587 only (R2).
+  Two limits of `magenx/vpc` 1.2.0 need an upstream fix before `staging`
+  joins `developer` in the staging account: the SSM document name
+  `EC2NATSetup` is fixed, so the second environment fails; and the NAT
+  security group admits all traffic from `0.0.0.0/0`.
 - [ ] `registry`
 - [ ] `storage`
 - [ ] `data`

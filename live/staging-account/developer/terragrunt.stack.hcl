@@ -7,3 +7,8 @@ unit "foundation" {
   source = "../../../units/foundation"
   path   = "foundation"
 }
+
+unit "network" {
+  source = "../../../units/network"
+  path   = "network"
+}
