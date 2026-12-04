@@ -6,6 +6,9 @@
 # Define provider
 # # ---------------------------------------------------------------------------------------------------------------------#
 terraform {
+  # OpenTofu 1.10 adds S3 native locking (use_lockfile); 1.11 is the minimum
+  # the migration plan builds on.
+  required_version = ">= 1.11.0"
   required_providers {
     aws = {
       source  = "hashicorp/aws"

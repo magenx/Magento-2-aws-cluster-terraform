@@ -169,6 +169,7 @@ module "s3" {
 # # ---------------------------------------------------------------------------------------------------------------------#
 module "s3_notifications" {
   source      = "terraform-aws-modules/s3-bucket/aws//modules/notification"
+  version     = "5.8.1"
   for_each    = local.env.s3.bucket
   bucket      = module.s3[each.key].s3_bucket_id
   eventbridge = each.value.eventbridge

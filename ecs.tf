@@ -7,6 +7,7 @@
 # # ---------------------------------------------------------------------------------------------------------------------#
 module "ecs_cluster" {
   source   = "terraform-aws-modules/ecs/aws//modules/cluster"
+  version  = "6.7.0"
   for_each = local.env.ecs.container
   name     = "${local.project}-${each.key}-ecs-cluster"
   autoscaling_capacity_providers = {
@@ -39,6 +40,7 @@ resource "aws_service_discovery_private_dns_namespace" "this" {
 # # ---------------------------------------------------------------------------------------------------------------------#
 module "ecs_service" {
   source                   = "terraform-aws-modules/ecs/aws//modules/service"
+  version                  = "6.7.0"
   for_each                 = local.env.ecs.container
   name                     = "${local.project}-${each.key}-ecs-service"
   cluster_arn              = module.ecs_cluster[each.key].arn
