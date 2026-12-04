@@ -36,6 +36,30 @@ variable "nat_gateway" {
   default = {}
 }
 
+variable "flow_logs" {
+  description = "VPC flow logs to CloudWatch Logs. traffic_type REJECT, ACCEPT or ALL; aggregation interval 60 or 600 seconds."
+  type = object({
+    enabled                  = optional(bool, true)
+    traffic_type             = optional(string, "REJECT")
+    retention_days           = optional(number, 30)
+    max_aggregation_interval = optional(number, 600)
+  })
+  default = {}
+
+  validation {
+    condition     = contains(["ACCEPT", "REJECT", "ALL"], var.flow_logs.traffic_type)
+    error_message = "flow_logs.traffic_type must be ACCEPT, REJECT or ALL."
+  }
+  validation {
+    condition     = contains([1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653], var.flow_logs.retention_days)
+    error_message = "flow_logs.retention_days must be a CloudWatch Logs retention value, for example 30."
+  }
+  validation {
+    condition     = contains([60, 600], var.flow_logs.max_aggregation_interval)
+    error_message = "flow_logs.max_aggregation_interval must be 60 or 600."
+  }
+}
+
 variable "database_port" {
   description = "Port of the MySQL database (Aurora or RDS)."
   type        = number
@@ -51,4 +75,10 @@ variable "backend_egress_ports" {
   description = "Ports the backend tasks may reach on the internet: HTTPS APIs, and SMTP submission for SES."
   type        = list(number)
   default     = [443, 587]
+}
+
+# ---- From other units -------------------------------------------------------------------------------------------------
+variable "kms_key_arn" {
+  description = "Environment KMS key (foundation): the flow logs log group."
+  type        = string
 }

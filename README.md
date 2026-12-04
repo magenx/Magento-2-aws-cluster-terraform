@@ -110,7 +110,7 @@ Units of an environment, in dependency order:
 | Unit | What it builds |
 | --- | --- |
 | `foundation` | KMS key, SNS topics, ACM certificates, WAF web ACL, SES, IAM roles |
-| `network` | VPC, subnets, NAT instances, S3 gateway endpoint, every security group |
+| `network` | VPC, subnets, NAT instances, S3 gateway endpoint, VPC flow logs, every security group |
 | `registry` | ECR repositories, the image push role for GitHub Actions |
 | `storage` | S3 buckets (media, releases, backup, logs), EFS and access points |
 | `data` | database, Valkey, OpenSearch, RabbitMQ, their secrets and alarms |

@@ -28,6 +28,12 @@ mock_provider "aws" {
   mock_resource "aws_vpc" {
     defaults = { cidr_block = "10.0.0.0/16" }
   }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:eu-west-1:111111111111:log-group:/aws/vpc/magenx-cloud-developer/flow-logs" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::111111111111:role/magenx-cloud-developer-vpc-flow-logs" }
+  }
 }
 
 variables {
@@ -37,6 +43,7 @@ variables {
     cidr_block              = "10.0.0.0/16"
     availability_zone_total = 2
   }
+  kms_key_arn = "arn:aws:kms:eu-west-1:111111111111:key/00000000-0000-0000-0000-000000000000"
 }
 
 run "security_groups" {
@@ -82,6 +89,40 @@ run "security_groups" {
   }
 }
 
+run "flow_logs" {
+  command = apply
+
+  assert {
+    condition     = aws_flow_log.vpc[0].traffic_type == "REJECT" && aws_flow_log.vpc[0].log_destination_type == "cloud-watch-logs"
+    error_message = "Flow logs record rejected traffic to CloudWatch Logs by default."
+  }
+  assert {
+    condition     = aws_flow_log.vpc[0].log_destination == aws_cloudwatch_log_group.flow_logs[0].arn && aws_flow_log.vpc[0].iam_role_arn == aws_iam_role.flow_logs[0].arn
+    error_message = "Flow logs deliver to the log group with the delivery role."
+  }
+  assert {
+    condition     = aws_cloudwatch_log_group.flow_logs[0].name == "/aws/vpc/magenx-cloud-developer/flow-logs" && aws_cloudwatch_log_group.flow_logs[0].kms_key_id == var.kms_key_arn && aws_cloudwatch_log_group.flow_logs[0].retention_in_days == 30
+    error_message = "The log group is named per environment, encrypted with the environment key and kept 30 days."
+  }
+  assert {
+    condition     = output.flow_logs_log_group_name == "/aws/vpc/magenx-cloud-developer/flow-logs"
+    error_message = "The log group name is an output."
+  }
+}
+
+run "flow_logs_disabled" {
+  command = plan
+
+  variables {
+    flow_logs = { enabled = false }
+  }
+
+  assert {
+    condition     = length(aws_flow_log.vpc) == 0 && length(aws_cloudwatch_log_group.flow_logs) == 0 && length(aws_iam_role.flow_logs) == 0
+    error_message = "enabled = false creates no flow log resources."
+  }
+}
+
 run "custom_database_port" {
   command = plan
 
@@ -106,7 +147,8 @@ run "rejects_bad_input" {
   variables {
     vpc           = { cidr_block = "10.0.0.0/24", availability_zone_total = 9 }
     database_port = 80
+    flow_logs     = { traffic_type = "SOME", retention_days = 31 }
   }
 
-  expect_failures = [var.vpc, var.database_port]
+  expect_failures = [var.vpc, var.database_port, var.flow_logs]
 }

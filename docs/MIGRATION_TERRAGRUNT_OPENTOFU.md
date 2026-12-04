@@ -76,7 +76,7 @@ two environments in one account would collide on them.
 | Unit | Contents (today's files) | Depends on |
 | --- | --- | --- |
 | `foundation` | SNS topics (`sns.tf`), ACM certificates (`acm.tf`), WAF (`waf.tf`), SES (`ses.tf`), and the IAM roles other units use: CodeBuild, ECS task and task execution roles | none |
-| `network` | VPC (`vpc_network.tf`) and **all security groups** with their rules: ALB, backend, Varnish, data stores, EFS, CodeBuild | none |
+| `network` | VPC (`vpc_network.tf`), VPC flow logs, and **all security groups** with their rules: ALB, backend, Varnish, data stores, EFS, CodeBuild | foundation (KMS key of the flow logs) |
 | `registry` | ECR repositories (`ecr.tf`, without imgproxy) and the image push role (`github_oidc.tf`, already written) | none |
 | `storage` | S3 buckets (`s3.tf`) and EFS (`efs.tf`) | foundation, network |
 | `data` | Aurora or RDS, ElastiCache, OpenSearch, RabbitMQ | foundation, network |
@@ -88,6 +88,7 @@ two environments in one account would collide on them.
 graph LR
   account -.-> foundation
   account -.-> registry
+  foundation --> network
   foundation --> storage
   network --> storage
   foundation --> data
@@ -280,10 +281,16 @@ Progress:
   their rules in one place. The ALB admits only the CloudFront origin-facing
   prefix list; the data stores admit only the backend tasks (S7); RabbitMQ
   on 5671 (R3); the backend reaches the internet on 443 and 587 only (R2).
-  Two limits of `magenx/vpc` 1.2.0 need an upstream fix before `staging`
-  joins `developer` in the staging account: the SSM document name
-  `EC2NATSetup` is fixed, so the second environment fails; and the NAT
-  security group admits all traffic from `0.0.0.0/0`.
+  VPC flow logs (REJECT by default, `flow_logs` in `config.yaml`) go to the
+  log group `/aws/vpc/<name_prefix>/flow-logs`, encrypted with the
+  environment key, through a delivery role scoped to the account's flow logs
+  (S10). Limits of `magenx/vpc` 1.2.0 that need an upstream release before
+  `staging` joins `developer` in the staging account: the SSM document name
+  `EC2NATSetup` is fixed, so the second environment fails; the NAT security
+  group admits all traffic from `0.0.0.0/0`; an unused interface endpoint
+  security group allows all egress; the public subnets assign public IPs on
+  launch. Fixes for all four are prepared for the module; once released,
+  bump `version` in `modules/network/main.tf`.
 - [x] `registry`: repositories named `<name_prefix>/<image>`, IMMUTABLE tags
   and no `force_delete` unless `config.yaml` says otherwise, a lifecycle
   policy that expires untagged images first and keeps the newest tagged ones

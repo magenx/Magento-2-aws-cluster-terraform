@@ -48,6 +48,12 @@ nat_gateway:
   volume_size: 10
   firewall: true
 
+# VPC flow logs to CloudWatch Logs, encrypted with the environment key. traffic_type REJECT, ACCEPT or ALL.
+flow_logs:
+  enabled: true
+  traffic_type: REJECT
+  retention_days: 30
+
 # Data stores. Credentials go to Secrets Manager (<project>-<environment>/...),
 # endpoints to the containers as environment variables (compute unit).
 # Alarm thresholds: the data unit sets the dimensions.

@@ -47,3 +47,8 @@ output "security_group_ids" {
   description = "Security group ID by role: alb, varnish, backend, ecs_instances, database, cache, search, mq, efs, codebuild."
   value       = { for role, group in aws_security_group.this : role => group.id }
 }
+
+output "flow_logs_log_group_name" {
+  description = "Log group of the VPC flow logs. Null when flow_logs.enabled is false."
+  value       = one(aws_cloudwatch_log_group.flow_logs[*].name)
+}
