@@ -12,3 +12,8 @@ unit "network" {
   source = "../../../units/network"
   path   = "network"
 }
+
+unit "registry" {
+  source = "../../../units/registry"
+  path   = "registry"
+}

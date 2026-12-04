@@ -376,22 +376,24 @@ alb:
       threshold: "5"
       dimensions: "LoadBalancer"
 
+# Container image repositories, <project>-<environment>/<name>. IMMUTABLE tags
+# and force_delete false are the defaults; this development environment
+# keeps re-pushable tags such as latest.
 ecr:
-  create: true
-  repository_type: "private"
-  create_repository_policy: true
-  attach_repository_policy: true
-  create_lifecycle_policy: true
-  keep_images: 5
+  keep_images: 10
   repository:
     backend:
-      create_repository: true
-      repository_image_tag_mutability: "MUTABLE"
-      repository_force_delete: true
+      image_tag_mutability: "MUTABLE"
+      force_delete: true
     varnish:
-      create_repository: true
-      repository_image_tag_mutability: "MUTABLE"
-      repository_force_delete: true
+      image_tag_mutability: "MUTABLE"
+      force_delete: true
+
+# GitHub Actions jobs that push the images: the repository that builds them and
+# the GitHub environment of the push job (default <environment>-images).
+image_push:
+  repository: "magenx/Magento-2-aws-cluster-terraform"
+  environment: "developer-images"
 
 ecs:
   cluster:

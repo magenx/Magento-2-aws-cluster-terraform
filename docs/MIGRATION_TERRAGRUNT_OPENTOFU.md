@@ -77,7 +77,7 @@ two environments in one account would collide on them.
 | --- | --- | --- |
 | `foundation` | SNS topics (`sns.tf`), ACM certificates (`acm.tf`), WAF (`waf.tf`), SES (`ses.tf`), and the IAM roles other units use: CodeBuild, SSM automation, ECS task and task execution roles | none |
 | `network` | VPC (`vpc_network.tf`) and **all security groups** with their rules: ALB, backend, Varnish, data stores, EFS, CodeBuild | none |
-| `registry` | ECR repositories (`ecr.tf`, without imgproxy) and the image push role (`github_oidc.tf`, already written) | foundation |
+| `registry` | ECR repositories (`ecr.tf`, without imgproxy) and the image push role (`github_oidc.tf`, already written) | none |
 | `storage` | S3 buckets (`s3.tf`) and EFS (`efs.tf`) | foundation, network |
 | `data` | Aurora or RDS, ElastiCache, OpenSearch, RabbitMQ | foundation, network |
 | `edge` | ALB, CloudFront (`/media/*` from the private media bucket through OAC), WAF association | foundation, network, storage |
@@ -87,7 +87,7 @@ two environments in one account would collide on them.
 ```mermaid
 graph LR
   account -.-> foundation
-  foundation --> registry
+  account -.-> registry
   foundation --> storage
   network --> storage
   foundation --> data
@@ -279,7 +279,12 @@ Progress:
   joins `developer` in the staging account: the SSM document name
   `EC2NATSetup` is fixed, so the second environment fails; and the NAT
   security group admits all traffic from `0.0.0.0/0`.
-- [ ] `registry`
+- [x] `registry`: repositories named `<name_prefix>/<image>`, IMMUTABLE tags
+  and no `force_delete` unless `config.yaml` says otherwise, a lifecycle
+  policy that expires untagged images first and keeps the newest tagged ones
+  (S9). The image push role uses the account's OIDC provider and trusts the
+  `<environment>-images` GitHub environment, apart from the CI apply jobs.
+  Registry scanning is set per account (`account` unit).
 - [ ] `storage`
 - [ ] `data`
 - [ ] `edge`
