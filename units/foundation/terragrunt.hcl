@@ -20,5 +20,5 @@ inputs = {
   alert_topics              = { for topic, settings in local.config.sns.topic : topic => settings.email }
   waf                       = try(local.config.waf, {})
   smtp_user                 = try(local.config.ses.smtp_user, true)
-  ecs_services              = keys(local.config.ecs.container)
+  ecs_services              = keys(local.config.ecs.fleet)
 }

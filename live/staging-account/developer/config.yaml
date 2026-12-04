@@ -170,83 +170,75 @@ image_push:
   repository: "magenx/Magento-2-aws-cluster-terraform"
   environment: "developer-images"
 
+# ECS on EC2 (compute unit): one cluster, one Auto Scaling group and capacity
+# provider per fleet (varnish, backend). Services pick a fleet by kind. The
+# backend containers get the data hosts and secrets, mount the EFS access
+# points under /home/<brand>/ and run from /home/<brand>/public/current.
 ecs:
-  cluster:
-    minimum_scaling_step_size: 1
-    maximum_scaling_step_size: 6
-    target_capacity: 70
-    cpu: 2048
-    memory: 3072
-    cpu_architecture: "ARM64"
-  container:
+  container_insights: "enabled"
+  cpu_architecture: "ARM64"
+  target_capacity: 100
+  minimum_scaling_step_size: 1
+  maximum_scaling_step_size: 2
+  log_retention_days: 30
+  fleet:
     varnish:
-      image: "latest"
-      port: 80
-      protocol: "tcp"
-      instance_type: "t4g.micro"
-      volume_size: 30
-      cpu: 2048
-      memory: 3072
-      desired_capacity: 1 # *availability_zone_total
-      min_size: 1 # *availability_zone_total
+      instance_type: "t4g.medium" # used without asg.instance_requirements
+      min_size: 1
       max_size: 2
-      secrets:
-        - PROJECT
-    backend:
-      image: "latest"
-      port: 80
-      protocol: "tcp"
-      instance_type: "t4g.micro"
       volume_size: 30
-      cpu: 2048
-      memory: 3072
-      desired_capacity: 2 # *availability_zone_total
+    backend:
+      instance_type: "t4g.large"
       min_size: 2 # *availability_zone_total
       max_size: 6
-      secrets:
-        - AURORA_CLUSTER_ENDPOINT
-        - AURORA_READER_ENDPOINT
-        - AURORA_DATABASE_NAME
-        - AURORA_MASTER_USERNAME
-        - AURORA_MASTER_PASSWORD
+      volume_size: 30
+  service:
+    varnish:
+      kind: "varnish"
+      image_tag: "latest"
+      cpu: 1024
+      memory: 1536
+      desired_count: 1
+      min_count: 1
+      max_count: 2
+      environment:
+        VARNISH_SIZE: "768M"
+      tmpfs:
+        /var/lib/varnish/varnishd: { size: 256, mount_options: ["exec", "noatime", "nodiratime"] }
+    backend:
+      kind: "backend"
+      image_tag: "latest"
+      cpu: 2048
+      memory: 3072
+      desired_count: 2
+      min_count: 2
+      max_count: 6
+    # Magento cron; it also starts the queue consumers. The command runs in
+    # the backend image, from the working directory above.
+    cron:
+      kind: "backend"
+      image_tag: "latest"
+      cpu: 512
+      memory: 1024
+      command: ["/bin/sh", "-c", "while true; do php bin/magento cron:run; sleep 60; done"]
+  alarms:
+    cpu: { metric_name: "CPUUtilization", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 85, evaluation_periods: 5 }
+    memory: { metric_name: "MemoryUtilization", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 90, evaluation_periods: 5 }
 
+# Shared by the fleets. With instance_requirements the fleets pick instance
+# types by attribute; spot adds Spot capacity above each fleet's min_size.
 asg:
   multi_az: false
-  health_check_type: "EC2"
-  protect_from_scale_in: true
   instance_warmup: 60
-  use_mixed_instances_policy: true
-  mixed_instances_policy:
-    spot_allocation_strategy: "price-capacity-optimized"
-  override:
-    instance_requirements:
-      vcpu_count:
-        min: 2
-        max: 4
-      memory_mib:
-        min: 4096
-        max: 8192
-      instance_generations: ["current"]
-      burstable_performance: "included"
-  metrics:
-    disk:
-      comparison_operator: "GreaterThanThreshold"
-      evaluation_periods: "2"
-      metric_name: "disk_used_percent"
-      namespace: "backend"
-      period: "120"
-      statistic: "Average"
-      threshold: "80"
-      dimensions: "AutoScalingGroupName"
-    max_instances:
-      comparison_operator: "GreaterThanOrEqualToThreshold"
-      evaluation_periods: "1"
-      metric_name: "GroupInServiceInstances"
-      namespace: "AWS/AutoScaling"
-      period: "60"
-      statistic: "Maximum"
-      threshold: *availability_zone_total
-      dimensions: "AutoScalingGroupName"
+  spot: true
+  spot_allocation_strategy: "price-capacity-optimized"
+  instance_requirements:
+    vcpu_min: 2
+    vcpu_max: 4
+    memory_mib_min: 4096
+    memory_mib_max: 8192
+    burstable_performance: "included"
+    instance_generations: ["current"]
 
 # S3 buckets, <project>-<environment>-<role>-<account id>. force_destroy is
 # off by default; this development environment allows deleting full buckets.

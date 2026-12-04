@@ -15,6 +15,7 @@ updates:
       - /modules/storage
       - /modules/data
       - /modules/edge
+      - /modules/compute
     schedule:
       interval: weekly
     target-branch: module

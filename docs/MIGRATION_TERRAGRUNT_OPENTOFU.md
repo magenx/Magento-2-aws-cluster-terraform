@@ -330,7 +330,22 @@ Progress:
   web ACL only. Alias records in Route 53 with `route53_zone_id`, or the
   `dns_records` output to add by hand. The foundation certificates must be
   issued before this unit is applied.
-- [ ] `compute`
+- [x] `compute`: one ECS cluster per environment and one EC2 fleet (Auto
+  Scaling group and capacity provider) per service kind, `varnish` and
+  `backend`. The ECS-optimized AMI resolves from its SSM parameter at
+  launch, so plans do not drift, and instance refresh replaces the
+  scale-in protected instances (R15). Instances use IMDSv2, and tasks
+  cannot reach the instance credentials; Spot capacity above an on-demand
+  base when `asg.spot` is set. Varnish sits behind the ALB and reaches the
+  backend as `backend` through Service Connect (R1). Every container gets
+  `PROJECT` and `ENVIRONMENT` (R5); backend containers get the data hosts
+  and secrets and the SMTP credentials (R6) and mount the EFS access
+  points over TLS with the task role (R4). A `cron` service on the backend
+  fleet runs Magento cron, which also starts the queue consumers (R18); its
+  command depends on the backend image. Limits are set on the task only,
+  so the Service Connect proxy fits. Task count follows CPU; alarms carry
+  ClusterName and ServiceName (R14). The foundation roles are now keyed by
+  fleet (`ecs.fleet`), and `cron` uses the backend roles.
 - [ ] `release`
 
 ### Phase 3: CI pipeline (1 to 2 PRs)
