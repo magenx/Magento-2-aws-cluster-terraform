@@ -10,7 +10,7 @@
 #   drift  plan with -detailed-exitcode; exit 2 when anything differs from the state
 #   --with-account  also plan or apply live/<account>/account first
 #   --account       only the account unit, for an account that holds no environment yet
-# Needs AWS credentials for the account (scripts/ci/aws-login.sh) and the tools of .tool-versions.
+# Needs AWS credentials for the account (.github/actions/aws-credentials in CI) and the tools of .tool-versions.
 set -Eeuo pipefail
 
 usage="usage: run.sh <environment> <plan|apply|drift> [--with-account] | run.sh --account <directory> <plan|apply|drift>"

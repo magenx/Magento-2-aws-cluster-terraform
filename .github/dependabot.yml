@@ -24,7 +24,9 @@ updates:
           - terraform-aws-modules/*
 
   - package-ecosystem: github-actions
-    directory: /
+    directories:
+      - /
+      - /.github/actions/*
     schedule:
       interval: weekly
     target-branch: module

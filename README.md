@@ -100,8 +100,8 @@ live/         one directory per AWS account and environment
   staging-account/account/            account unit: state bucket and key, CI roles, cost alerts
   staging-account/developer/          config.yaml + terragrunt.stack.hcl
   production-account/...
-scripts/ci/   install the tools, sign in to AWS, checks, plan and apply, smoke test
-.github/      pull request, deploy and drift workflows; Dependabot
+scripts/ci/   install the tools, checks, plan and apply, smoke test
+.github/      pull request, deploy and drift workflows; setup-tools and aws-credentials actions; Dependabot
 docs/         review, migration plan
 ```
 
@@ -173,7 +173,7 @@ Build results go to the devops SNS topic. Roll back by uploading the previous re
 
 ## 🔁 CI
 
-GitHub Actions signs in with OIDC: no AWS keys are stored in GitHub.
+GitHub Actions signs in with OIDC (`aws-actions/configure-aws-credentials`): no AWS keys or other secrets are stored in GitHub.
 
 | Workflow | When | What |
 | --- | --- | --- |

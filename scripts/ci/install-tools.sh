@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Installs the tools pinned in .tool-versions (OpenTofu, Terragrunt, Trivy, TFLint) for linux_amd64 into a
-# directory and adds it to the GitHub Actions PATH. Each download is checked against the SHA-256 checksum file
-# of the same release. No third-party action is involved.
+# Installs the tools pinned in .tool-versions (Terragrunt, Trivy, TFLint) for linux_amd64 into a directory and adds
+# it to the GitHub Actions PATH. Each download is checked against the SHA-256 checksum file of the same release.
+# OpenTofu comes from the opentofu/setup-opentofu action (.github/actions/setup-tools).
 #
 # Usage: scripts/ci/install-tools.sh [tool...]   (default: every tool below)
 #   TOOLS_DIR  install directory (default: $RUNNER_TEMP/tools, or ~/.local/bin outside Actions)
@@ -33,15 +33,6 @@ fetch() {
   echo "$work/$file"
 }
 
-install_tofu() {
-  local v archive
-  v=$(version opentofu)
-  archive=$(fetch "https://github.com/opentofu/opentofu/releases/download/v$v/tofu_${v}_linux_amd64.tar.gz" \
-    "https://github.com/opentofu/opentofu/releases/download/v$v/tofu_${v}_SHA256SUMS")
-  tar -xzf "$archive" -C "$work" tofu
-  install -m 0755 "$work/tofu" "$TOOLS_DIR/tofu"
-}
-
 install_terragrunt() {
   local v binary
   v=$(version terragrunt)
@@ -69,11 +60,10 @@ install_tflint() {
 }
 
 tools=("$@")
-((${#tools[@]})) || tools=(tofu terragrunt trivy tflint)
+((${#tools[@]})) || tools=(terragrunt trivy tflint)
 
 for tool in "${tools[@]}"; do
   case "$tool" in
-    tofu) install_tofu ;;
     terragrunt) install_terragrunt ;;
     trivy) install_trivy ;;
     tflint) install_tflint ;;

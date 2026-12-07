@@ -27,7 +27,9 @@ jobs:
           persist-credentials: false
 
       - name: Install tools
-        run: scripts/ci/install-tools.sh
+        uses: ./.github/actions/setup-tools
+        with:
+          tools: terragrunt trivy tflint
 
       - name: Format
         run: scripts/ci/check.sh fmt
@@ -83,11 +85,14 @@ jobs:
 
       - name: Install tools
         if: steps.find.outputs.dir != ''
-        run: scripts/ci/install-tools.sh tofu terragrunt
+        uses: ./.github/actions/setup-tools
 
       - name: Sign in to AWS (plan role)
         if: steps.find.outputs.dir != ''
-        run: scripts/ci/aws-login.sh "${{ steps.find.outputs.account }}" plan
+        uses: ./.github/actions/aws-credentials
+        with:
+          account: ${{ steps.find.outputs.account }}
+          role: plan
 
       - name: Plan
         id: plan

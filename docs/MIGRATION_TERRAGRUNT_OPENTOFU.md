@@ -417,14 +417,19 @@ Still to change in the docker configuration repository:
 The workflows of *CI*, with the work in scripts that run the same way on a
 workstation:
 
-- `scripts/ci/install-tools.sh` installs the versions of `.tool-versions`
-  (OpenTofu, Terragrunt, Trivy, and TFLint 0.66.0, added now) from their
-  GitHub releases, each checked against its release checksum file. No
-  third-party action runs: only `actions/checkout`, pinned by SHA.
-- `scripts/ci/aws-login.sh` exchanges the job's OIDC token for the account's
-  `<name>-ci-plan` or `<name>-ci-apply` role with `aws sts
-  assume-role-with-web-identity`, and masks the credentials. The account
+- `.github/actions/setup-tools` installs the versions of `.tool-versions`:
+  OpenTofu with the official `opentofu/setup-opentofu` action (wrapper off,
+  so Terragrunt reads tofu's own output), and Terragrunt, Trivy and TFLint
+  0.66.0 (added now) with `scripts/ci/install-tools.sh`, from their GitHub
+  releases, each checked against its release checksum file.
+- `.github/actions/aws-credentials` signs the job in with the official
+  `aws-actions/configure-aws-credentials` action and the job's OIDC token,
+  as the account's `<name>-ci-plan` or `<name>-ci-apply` role. The account
   comes from `account.hcl` and the name and region from `common.hcl`.
+- Third-party code in the workflows: `actions/checkout`,
+  `opentofu/setup-opentofu` and `aws-actions/configure-aws-credentials`,
+  each pinned to a commit SHA and updated by Dependabot (`.github/actions/*`
+  included).
 - `scripts/ci/check.sh` runs the checks that need no credentials: `tofu fmt`,
   `terragrunt hcl fmt`, TFLint with the AWS ruleset (`.tflint.hcl`), `tofu
   validate` and `tofu test` per module, Trivy (HIGH and CRITICAL fail),

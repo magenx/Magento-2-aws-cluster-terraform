@@ -64,12 +64,14 @@ jobs:
           persist-credentials: false
 
       - name: Install tools
-        run: scripts/ci/install-tools.sh tofu terragrunt
+        uses: ./.github/actions/setup-tools
 
       - name: Sign in to AWS (apply role)
-        run: scripts/ci/aws-login.sh live/staging-account apply
-        env:
-          AWS_SESSION_SECONDS: "14400"
+        uses: ./.github/actions/aws-credentials
+        with:
+          account: live/staging-account
+          role: apply
+          session-seconds: "14400"
 
       - name: Apply the staging account and developer
         run: scripts/ci/run.sh developer apply --with-account
@@ -94,16 +96,18 @@ jobs:
           persist-credentials: false
 
       - name: Install tools
-        run: scripts/ci/install-tools.sh tofu terragrunt
+        uses: ./.github/actions/setup-tools
 
       - name: Find the account
         id: find
         run: echo "account=$(dirname "$(scripts/ci/environment-dir.sh staging)")" >> "$GITHUB_OUTPUT"
 
       - name: Sign in to AWS (apply role)
-        run: scripts/ci/aws-login.sh "${{ steps.find.outputs.account }}" apply
-        env:
-          AWS_SESSION_SECONDS: "14400"
+        uses: ./.github/actions/aws-credentials
+        with:
+          account: ${{ steps.find.outputs.account }}
+          role: apply
+          session-seconds: "14400"
 
       - name: Apply staging
         run: scripts/ci/run.sh staging apply
@@ -130,10 +134,13 @@ jobs:
           persist-credentials: false
 
       - name: Install tools
-        run: scripts/ci/install-tools.sh tofu terragrunt
+        uses: ./.github/actions/setup-tools
 
       - name: Sign in to AWS (plan role)
-        run: scripts/ci/aws-login.sh live/production-account plan
+        uses: ./.github/actions/aws-credentials
+        with:
+          account: live/production-account
+          role: plan
 
       # The reviewer of the production job approves this plan: it is in the job summary and the log.
       - name: Plan the production account and production
@@ -170,12 +177,14 @@ jobs:
           persist-credentials: false
 
       - name: Install tools
-        run: scripts/ci/install-tools.sh tofu terragrunt
+        uses: ./.github/actions/setup-tools
 
       - name: Sign in to AWS (apply role)
-        run: scripts/ci/aws-login.sh live/production-account apply
-        env:
-          AWS_SESSION_SECONDS: "14400"
+        uses: ./.github/actions/aws-credentials
+        with:
+          account: live/production-account
+          role: apply
+          session-seconds: "14400"
 
       - name: Apply the production account and production
         run: |

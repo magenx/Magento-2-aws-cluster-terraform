@@ -50,11 +50,14 @@ jobs:
 
       - name: Install tools
         if: steps.find.outputs.exists == 'true' || matrix.account_flag != ''
-        run: scripts/ci/install-tools.sh tofu terragrunt
+        uses: ./.github/actions/setup-tools
 
       - name: Sign in to AWS (plan role)
         if: steps.find.outputs.exists == 'true' || matrix.account_flag != ''
-        run: scripts/ci/aws-login.sh "${{ matrix.account }}" plan
+        uses: ./.github/actions/aws-credentials
+        with:
+          account: ${{ matrix.account }}
+          role: plan
 
       - name: Plan with -detailed-exitcode
         if: steps.find.outputs.exists == 'true' || matrix.account_flag != ''
