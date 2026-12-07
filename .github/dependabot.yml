@@ -2,6 +2,10 @@
 # the SHA-pinned GitHub Actions. Add each new modules/<unit> directory to the
 # terraform entry. Dependabot does not read .tool-versions or .tflint.hcl:
 # update the tool versions and the TFLint AWS ruleset there by hand.
+#
+# Grouped: one pull request per ecosystem for minor and patch updates across
+# every directory, and one for major updates, so a provider release that touches
+# all nine modules arrives as a single pull request.
 version: 2
 updates:
   - package-ecosystem: terraform
@@ -19,9 +23,17 @@ updates:
       interval: weekly
     target-branch: module
     groups:
-      terraform-aws-modules:
+      terraform:
         patterns:
-          - terraform-aws-modules/*
+          - "*"
+        update-types:
+          - minor
+          - patch
+      terraform-major:
+        patterns:
+          - "*"
+        update-types:
+          - major
 
   - package-ecosystem: github-actions
     directories:
@@ -30,3 +42,15 @@ updates:
     schedule:
       interval: weekly
     target-branch: module
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+      github-actions-major:
+        patterns:
+          - "*"
+        update-types:
+          - major
