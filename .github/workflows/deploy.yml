@@ -1,7 +1,8 @@
 # Merges to module: apply developer, smoke-test it, then apply staging the same way. production is planned with the
 # read-only role, and applied after a reviewer approves the production GitHub environment.
 # Each environment job runs in the GitHub environment its CI role trusts (see live/README.md). An environment
-# without a live/<account>/<environment> directory is skipped.
+# without a live/<account>/<environment> directory, or whose account still holds the placeholder account_id or region,
+# is skipped.
 name: Deploy
 
 on:
@@ -36,16 +37,23 @@ jobs:
       - name: Find the environments
         id: find
         run: |
+          # An environment runs once its directory exists and its account no longer holds the placeholder values.
           for environment in developer staging production; do
-            if scripts/ci/environment-dir.sh "$environment" >/dev/null; then
-              echo "$environment=true" >> "$GITHUB_OUTPUT"
+            if dir=$(scripts/ci/environment-dir.sh "$environment"); then
+              if scripts/ci/account-configured.sh "$(dirname "$dir")"; then
+                echo "$environment=true" >> "$GITHUB_OUTPUT"
+              else
+                echo "$environment=false" >> "$GITHUB_OUTPUT"
+              fi
             else
               echo "$environment=false" >> "$GITHUB_OUTPUT"
               echo "::notice::$environment has no live/<account>/$environment directory yet: skipped"
             fi
           done
           # The production account unit is applied even before the production environment exists.
-          [[ -f live/production-account/account/terragrunt.hcl ]] && echo "production_account=true" >> "$GITHUB_OUTPUT" || true
+          if [[ -f live/production-account/account/terragrunt.hcl ]] && scripts/ci/account-configured.sh live/production-account; then
+            echo "production_account=true" >> "$GITHUB_OUTPUT"
+          fi
 
   developer:
     name: Apply developer

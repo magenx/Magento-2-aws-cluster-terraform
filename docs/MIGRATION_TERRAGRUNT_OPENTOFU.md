@@ -441,6 +441,9 @@ workstation:
 - `scripts/ci/run.sh` plans, applies or checks drift of one environment
   (`terragrunt run --all`), optionally with its account unit first, and
   writes one result line per unit to the job summary.
+- `scripts/ci/account-configured.sh` lets the workflows skip, with a
+  warning, an account whose `account_id` or region is still the placeholder,
+  as they skip an environment without a directory.
 - `scripts/ci/smoke-test.sh` waits for the ECS services to be stable (the
   gate) and requests the domain through CloudFront (a warning only before
   the first release).

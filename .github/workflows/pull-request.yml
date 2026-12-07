@@ -77,8 +77,11 @@ jobs:
         id: find
         run: |
           if dir=$(scripts/ci/environment-dir.sh "${{ matrix.environment }}"); then
-            echo "dir=$dir" >> "$GITHUB_OUTPUT"
-            echo "account=$(dirname "$dir")" >> "$GITHUB_OUTPUT"
+            # An account still holding the placeholder values is skipped with a warning.
+            if scripts/ci/account-configured.sh "$(dirname "$dir")"; then
+              echo "dir=$dir" >> "$GITHUB_OUTPUT"
+              echo "account=$(dirname "$dir")" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "::notice::${{ matrix.environment }} has no live/<account>/${{ matrix.environment }} directory yet: nothing to plan"
           fi

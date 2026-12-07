@@ -47,20 +47,26 @@ jobs:
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
+          # An account still holding the placeholder values is skipped with a warning.
+          if scripts/ci/account-configured.sh "${{ matrix.account }}"; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Install tools
-        if: steps.find.outputs.exists == 'true' || matrix.account_flag != ''
+        if: steps.find.outputs.configured == 'true' && (steps.find.outputs.exists == 'true' || matrix.account_flag != '')
         uses: ./.github/actions/setup-tools
 
       - name: Sign in to AWS (plan role)
-        if: steps.find.outputs.exists == 'true' || matrix.account_flag != ''
+        if: steps.find.outputs.configured == 'true' && (steps.find.outputs.exists == 'true' || matrix.account_flag != '')
         uses: ./.github/actions/aws-credentials
         with:
           account: ${{ matrix.account }}
           role: plan
 
       - name: Plan with -detailed-exitcode
-        if: steps.find.outputs.exists == 'true' || matrix.account_flag != ''
+        if: steps.find.outputs.configured == 'true' && (steps.find.outputs.exists == 'true' || matrix.account_flag != '')
         run: |
           if [[ "${{ steps.find.outputs.exists }}" == true ]]; then
             scripts/ci/run.sh "${{ matrix.environment }}" drift ${{ matrix.account_flag }}
