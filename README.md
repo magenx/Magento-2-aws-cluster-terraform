@@ -1,4 +1,4 @@
-## Magento 2 [auto scaling](https://aws.amazon.com/autoscaling/) ECS cluster with Terraform on AWS cloud only
+## Magento 2 [auto scaling](https://aws.amazon.com/autoscaling/) ECS cluster with OpenTofu and Terragrunt on AWS cloud only
 > Deploy a full-scale secure and flexible e-commerce infrastructure based on Magento 2 in a matter of seconds.  
 > Enterprise-grade solution for companies of all sizes, B2B B2C, providing the best customer experience.  
 
@@ -49,127 +49,200 @@ Reserved Instances provide you with significant savings on your Amazon EC2 costs
 
 <br />
 
-## 📖 ECS webstack custom configuration and Auto Scaling management
-NGINX is optimized and fully supported on the latest generation of 64-bit ARM Servers utilizing the architecture. PHP using socket connection.
+## 🏗️ Architecture
 
-[**Amazon Linux ECS Optimized** ARM](https://aws.amazon.com/marketplace/pp/prodview-wc4bbpw5gappowhich), will be supported for the next 5 years. Includes support for ECS and the very latest ARM-based server systems powered by certified 64-bit processors.
-Develop and deploy at scale. Webstack delivers top performance on ARM.
+```mermaid
+flowchart LR
+  viewer([Visitors]) --> cf[CloudFront + AWS WAF]
+  cf -- "/media/*" --> media[(S3 media bucket)]
+  cf -- "pages, /static/*" --> alb[Internal ALB<br/>VPC origin]
+  alb --> varnish[Varnish<br/>ECS service]
+  varnish -- "nginx:80<br/>Service Connect" --> backend[nginx + php-fpm<br/>ECS service]
+  backend -- "varnish:80 purge" --> varnish
+  cron[Magento cron<br/>ECS service] --> data
+  backend --> data[(Aurora MySQL · Valkey<br/>OpenSearch · RabbitMQ)]
+  backend --> efs[(EFS: releases, current)]
+  backend -- "remote storage" --> media
+  upload([release .tar.gz]) --> releases[(S3 releases)] --> eb[EventBridge] --> cb[CodeBuild]
+  cb --> efs
+  cb -- "setup:upgrade task,<br/>redeploy" --> backend
+```
 
-[**AWS Systems Manager**](https://aws.amazon.com/systems-manager/) is an AWS service that you can use to view and control your infrastructure on AWS. Using the Systems Manager console, you can view operational data from multiple AWS EC2 instances and automate operational tasks across your AWS resources. Systems Manager helps you maintain security and compliance. No SSH connections from outside, no need to track passwords and private keys. If you are familiar with shell scripting, yaml and json syntax, create SSM Documents, this is the easiest and most complete way to send instructions to an instance to perform common automated configuration tasks and even run scripts after the instance starts. From default stack optimization to changing any application and service settings.
+- **Edge.** CloudFront serves `/media/*` from the private media bucket (origin access control) and sends pages and
+  `/static/*` to an internal ALB through a CloudFront VPC origin: the ALB has no public address and admits only the
+  CloudFront origin-facing prefix list. AWS WAF (managed rules, rate limits, country and IP lists) protects the
+  distribution, with security headers on every response.
+- **Compute.** ECS on EC2 with Graviton (ARM64) instances: one Auto Scaling group and capacity provider per fleet
+  (`varnish`, `backend`), Spot above an on-demand base, IMDSv2 only, the ECS-optimized AMI resolved at launch.
+  Services run the images of [Magento 2 docker configuration](https://github.com/magenx/Magento-2-docker-configuration)
+  from ECR: Varnish; nginx and php-fpm in one task; Magento cron; the Magento CLI as a one-off task.
+- **Media.** Magento remote storage (`aws-s3`) writes catalog and CMS media to S3; CloudFront serves it.
+  No container shares a media volume.
+- **Data.** Aurora MySQL (or RDS MySQL) with reader autoscaling, ElastiCache Valkey for sessions and cache,
+  OpenSearch, Amazon MQ for RabbitMQ. Everything in private subnets, encrypted at rest and in transit, credentials
+  in Secrets Manager.
+- **Releases.** Uploading `<name>.tar.gz` to the releases bucket unpacks it on EFS, switches `public/current`
+  atomically, runs `setup:upgrade` as an ECS task and redeploys the backend services. A failed upgrade switches back.
+- **Operations.** CloudWatch alarms with the right dimensions for every service, SNS alerts, ECS Exec instead of SSH,
+  NAT instances instead of NAT gateways, per-account budgets and cost anomaly alerts.
+
+<br />
+
+## 📁 Repository layout
+
+```text
+modules/      OpenTofu modules, one per unit, each with mocked tests (tofu test)
+units/        Terragrunt units: which module, which config.yaml sections, which dependencies
+live/         one directory per AWS account and environment
+  common.hcl                          region, resource prefix, GitHub repository
+  root.hcl                            S3 backend, state encryption, providers
+  staging-account/account.hcl         account ID, environments, budget
+  staging-account/account/            account unit: state bucket and key, CI roles, cost alerts, CloudTrail, Access Analyzer
+  staging-account/developer/          config.yaml + terragrunt.stack.hcl
+  production-account/...
+scripts/ci/   install the tools, checks, plan and apply, smoke test
+.github/      pull request, deploy and drift workflows; setup-tools and aws-credentials actions; Dependabot
+docs/         review, migration plan
+```
+
+Units of an environment, in dependency order:
+
+| Unit | What it builds |
+| --- | --- |
+| `foundation` | KMS key, SNS topics, ACM certificates, WAF web ACL, SES, IAM roles |
+| `network` | VPC, subnets, NAT instances, S3 gateway endpoint, VPC flow logs, every security group |
+| `registry` | ECR repositories, the image push role for GitHub Actions |
+| `storage` | S3 buckets (media, releases, backup, logs), EFS and access points |
+| `data` | database, Valkey, OpenSearch, RabbitMQ, their secrets and alarms |
+| `edge` | internal ALB, CloudFront, media bucket policy, Route 53 records |
+| `compute` | ECS cluster, EC2 fleets, services, one-off tasks, autoscaling, alarms |
+| `release` | CodeBuild release deployment from the releases bucket |
+
+<br />
+
+## ✅ Prerequisites
+
+- Two AWS accounts: **staging** (holds `developer` and `staging`) and **production**, in one region.
+- An administrator sign-in to each account for the one-time bootstrap.
+- The tools pinned in [`.tool-versions`](.tool-versions) (OpenTofu, Terragrunt, Trivy, TFLint): `mise install`.
+- The GitHub environments of [live/README.md](live/README.md#github-environments), with a required reviewer on
+  `production`.
+- A domain. With a Route 53 hosted zone (`route53_zone_id` in `config.yaml`) the certificate, DKIM and alias records
+  are created; without one, add them by hand from the unit outputs.
+- Container images built by [Magento 2 docker configuration](https://github.com/magenx/Magento-2-docker-configuration)
+  for ARM64, pushed to this environment's ECR repositories.
+
+<br />
+
+## :rocket: First deployment
+
+1. Set `region` in [`live/common.hcl`](live/common.hcl), and `account_id`, `alert_emails` and the budget in each
+   `live/<account>/account.hcl`. Until then every run stops before calling AWS.
+2. Review `live/<account>/<environment>/config.yaml`: brand, domain, sizes, alert emails.
+3. Bootstrap each account once, as an administrator: state bucket, state key and CI roles
+   ([live/README.md](live/README.md#bootstrap-an-account)).
+4. Merge to `module`. CI applies the account units and the environments in dependency order.
+5. Add the certificate validation records (`foundation` output `certificate_validation_records`) if the zone is not
+   in Route 53, and wait until the certificates are issued.
+6. Push the images to ECR, then re-run the deploy workflow: the ECS services start and the smoke test waits for them.
+7. Upload the first release to the releases bucket, then run `catalog:images:resize` in the `magento` task after the
+   first catalog import.
+
+Plan an environment from a workstation:
+
+```bash
+cd live/staging-account/developer
+terragrunt run --all -- plan
+```
+
+<br />
+
+## 🚚 Releases
+
+Build the Magento code (with `setup:di:compile` and static content) into `<name>.tar.gz` and upload it under
+`release.key_prefix` to the releases bucket. EventBridge starts the release build:
+
+1. unpack to `releases/<name>` on EFS and point `public/current` at it;
+2. run `setup:upgrade --keep-generated` in the `magento` task (`release.setup`); on failure point `current` back and
+   stop;
+3. redeploy the backend services and keep the newest `release.keep_releases` releases.
+
+Build results go to the devops SNS topic. Roll back by uploading the previous release again under a new name.
+
+<br />
+
+## 🔁 CI
+
+GitHub Actions signs in with OIDC (`aws-actions/configure-aws-credentials`): no AWS keys or other secrets are stored in GitHub.
+
+| Workflow | When | What |
+| --- | --- | --- |
+| `pull-request.yml` | pull request to `module` | fmt, TFLint, module tests, Trivy, ShellCheck; plans of `developer` and `staging`, summarized in a comment |
+| `deploy.yml` | merge to `module` | apply `developer`, smoke test; apply `staging`, smoke test; plan `production`, apply after approval |
+| `drift.yml` | weekly | plan every environment; drift fails the job |
+
+Production plans never run on pull requests: a plan can read the secrets in the state. Run the same checks locally
+with `scripts/ci/check.sh`.
+
+<br />
+
+## ➕ Adding an environment or an account
+
+**Environment** (for example `staging` in the staging account):
+
+1. Copy `live/staging-account/developer/` to `live/staging-account/staging/` and edit `config.yaml`.
+2. Add the name to `environments` in `live/staging-account/account.hcl`, so the CI roles trust it.
+3. Create the GitHub environments `staging` and `staging-plan`.
+4. `developer`, `staging` and `production` already have jobs in `deploy.yml` and `drift.yml`; add a job for any other
+   name.
+
+**Account**: create `live/<name>-account/account.hcl` and `account/terragrunt.hcl` like the existing ones, bootstrap it,
+then add its environments as above. Resource names carry the environment, so two environments share an account
+without collisions; account-wide resources live in the account unit only.
+
+<br />
+
+## 💰 Sizing and cost
+
+Every size is a setting in `config.yaml`. The main cost drivers and the developer values:
+
+| Component | Setting | developer | Production direction |
+| --- | --- | --- | --- |
+| ECS instances | `ecs.fleet`, `asg.instance_requirements`, `asg.spot` | t4g, 1 to 2 Varnish, 2 to 6 backend, Spot above the base | more on-demand base, `asg.multi_az` |
+| Database | `database.instance_class`, `autoscaling` | `db.t3.medium`, 1 reader at most | larger class, `multi_az`, `deletion_protection` |
+| Valkey | `cache.clusters.*.node_type` | `cache.t4g.micro`, 1 node each | 2 nodes, `multi_az` |
+| OpenSearch | `search.instance_type`, `instance_count` | `t3.small.search`, 1 node | 2 or more nodes, `multi_az` |
+| RabbitMQ | `mq.host_instance_type`, `deployment_mode` | `mq.t3.micro`, single | `CLUSTER_MULTI_AZ` |
+| NAT | `nat_gateway.single`, `instance_type` | one `t4g.nano` | one per zone |
+| CloudFront | `cloudfront.price_class` | `PriceClass_100` | by audience |
+
+Prices change by region and over time, so this repository states no total. Estimate an environment with
+[Infracost](https://www.infracost.io/), which reads Terragrunt configurations, and keep the account budget alert
+(`budget_limit_amount`) as the guard.
+
+<br />
+
+## 🔒 Security
+
+- No public compute or data endpoints: the ALB is internal, reachable only through CloudFront.
+- WAF managed rules, SQL injection rules, rate limits, logging with redacted credentials.
+- KMS encryption for state, logs, EBS, EFS, secrets and queues; TLS to every data store; IMDSv2 only.
+- Secrets in Secrets Manager, read by ECS at task start; OpenTofu state and plans encrypted with KMS.
+- Least-privilege task roles per fleet; CI roles per account, trusted by GitHub environment.
+- CloudTrail in every region (management events, log file validation, one year in S3) and IAM Access Analyzer per account, with findings by email.
+- Trivy and TFLint on every pull request.
 
 <br />
 
 ## Developer documentation to read:
-``` 
-https://devdocs.magento.com/
+```
+https://experienceleague.adobe.com/en/docs/commerce-operations/installation-guide/overview
 https://docs.aws.amazon.com/index.html
-https://www.terraform.io/docs/
-https://aws.amazon.com/cloudshell/
+https://opentofu.org/docs/
+https://terragrunt.gruntwork.io/docs/
 ```
-<br />
-
-The terraform configuration language and all the files in this repository are intuitively simple and straightforward. They are written in simple text and functions that any beginner can understand. Terraform deployment with zero dependency, no prerequisites, no need to install additional software, no programming required.  
-  
-The idea was to create a full-fledged turnkey infrastructure, with deeper settings, so that any ecommerce manager could deploy it and immediately use it for his brand.
 
 <br />
-
-# :rocket: Deployment into isolated VPC:
-- [x] Login to AWS Console
-- [x] Choose an AWS Region
-- [x] Start AWS CloudShell [fastest way to deploy and debug]
-- [x] Install Terraform:
-```
-   sudo yum install -y yum-utils
-   sudo yum-config-manager --add-repo https://rpm.releases.hashicorp.com/AmazonLinux/hashicorp.repo
-   sudo yum -y install terraform
-```
-- [x] Create deployment directory:  
-```
-  sudo -i
-  cd /home
-  mkdir magento && cd magento
-```
-- [x] Clone repo:  
-> 
-```
-  git clone -b module https://github.com/magenx/Magento-2-aws-cluster-terraform.git .
-```
->  
-❗ Right after `terraform apply` you will receive email from amazon to approve resources    
-- [x] Create backend state.config with your s3 bucket
-- [x] Adjust your settings, edit your [cidr], [brand], [domain], [email]
-- [x] Define either [production] or [developer] environment config
-  
-❗ ```For production deployment make sure to enable deletion protection and backup retention```  
-   
-- [x] Run:
-```
-   terraform init -backend-config=./state.config
-   terraform workspace new developer
-   terraform plan -out developer.plan.out -no-color 2>&1 > developer.plan.out.txt
-   terraform apply
-```
-> to destroy infrastructure: ```terraform destroy```  
-> resources created outside of terraform must be deleted manually!
-
-<br />
-
-## Complete setup:
- `2` ecs autoscaling groups with launch templates configuration
- `2` ecs target groups for load balancer (varnish)   
- `1` ecr repository
- `1` load internal balancers with listeners / rules  
- `1` rds/aurora databases multi AZ option  
- `1` opensearch domain for Magento catalog search  
- `2` redis elasticache cluster for sessions and cache  
- `1` rabbitmq broker to manage queue messages  
- `4` s3 buckets for [releases], [media], [system], and [logs] (with access policy)    
- `1` cloudfront distribution with [s3] and [alb vpc origin]  
- `1` s3 endpoin  
- `1` efs file system for shared folders, with mount target per AZ  
- `1` sns topic default subscription to receive email alerts  
- `1` ses user access details for smtp module  
- 
- >resources are grouped into a virtual network, VPC dedicated to your brand  
- >the settings initially imply a large store, and are designed for huge traffic.  
- >services are clustered and replicated thus ready for failover.
- 
-##
-- [x] Deployment into isolated Virtual Private Cloud
-- [x] Autoscaling policy per each group
-- [x] Managed with [Systems Manager](https://aws.amazon.com/systems-manager/) agent
-- [x] Instance Profile assigned to simplify management
-- [x] Create and use ssm documents and EventBridge rules to automate tasks
-- [x] Simple Email Service authentication for SMTP Magento module
-- [x] CloudWatch agent configured to stream logs
-- [x] All Magento files managed with git only
-- [x] Configuration settings saved in Parameter Store
-- [x] Live shop in production mode / read-only 
-- [x] Security groups configured for every service and instances
-- [x] Lambda images optimization with imgproxy
-- [x] Enhanced security in AWS
-- [x] AWS WAF Protection rules  
-  
-## 💰 Infracost - shows cloud infrastructure cost estimates:
-```
-infracost breakdown --path .
-INFO Autodetected 1 Terraform project across 1 root module
-INFO Found Terraform project main at directory .
-
-Project: main
-
-OVERALL TOTAL       **$681.87 
-
-──────────────────────────────────
-294 cloud resources were detected:
-∙ 50 were estimated
-∙ 238 were free
-∙ 6 are not supported
-```
-> ** conditionally approximate price per month of this infrastructure.  
-
-<br/>
 
 ## :hammer_and_wrench: Magento 2 development | source code:  
 https://github.com/magenx/Magento-2-server-installation
@@ -190,8 +263,8 @@ https://github.com/magenx/Magento-2-server-installation
 ## CI/CD scenario:
 [Magento 2 deployment pipeline](https://github.com/magenx/Magento-2-deployment-pipeline) - Fully automated Magento 2 development and deployment pipeline with code review, composer check and pre-release => release workflow | MVP  
   [ just create your own repository, add your magento files, copy only .github folder to your reposity, it will auto init ]
-- [x] Event driven CodeBuild
-- [X] DevOps with local docker environment - https://github.com/magenx/Magento-2-docker-configuration 
+- [x] Event driven CodeBuild release deployment
+- [X] Container images and local docker environment - https://github.com/magenx/Magento-2-docker-configuration 
    
 <br />
    

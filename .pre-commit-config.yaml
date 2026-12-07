@@ -1,0 +1,37 @@
+# Install the tools in .tool-versions (mise install, or asdf install), then:
+#   pre-commit install
+#   pre-commit run --all-files
+# The hooks call the pinned tools directly: no hook code is downloaded.
+repos:
+  - repo: local
+    hooks:
+      - id: tofu-fmt
+        name: tofu fmt
+        entry: tofu fmt
+        language: system
+        files: \.(tf|tofu)$|\.tftest\.hcl$
+
+      - id: terragrunt-hcl-fmt
+        name: terragrunt hcl fmt
+        entry: terragrunt hcl fmt
+        language: system
+        files: (^|/)(terragrunt|terragrunt\.stack|root|account|common)\.hcl$
+        pass_filenames: false
+
+      - id: tflint
+        name: tflint (per module, .tflint.hcl)
+        entry: scripts/ci/check.sh lint
+        language: system
+        files: \.(tf|tofu)$|^\.tflint\.hcl$
+        pass_filenames: false
+
+      - id: trivy-config
+        name: trivy config (HIGH, CRITICAL)
+        entry: >-
+          trivy config --quiet --exit-code 1 --severity HIGH,CRITICAL
+          --misconfig-scanners terraform
+          --skip-dirs **/.terraform --skip-dirs **/.terragrunt-cache --skip-dirs **/.terragrunt-stack
+          .
+        language: system
+        files: \.(tf|tofu|hcl|ya?ml)$
+        pass_filenames: false

@@ -1,0 +1,38 @@
+# Installs the tools pinned in .tool-versions: OpenTofu with the official opentofu/setup-opentofu action, the others
+# (Terragrunt, Trivy, TFLint) with scripts/ci/install-tools.sh, which checks each download against its release
+# checksums. Run actions/checkout first.
+name: Set up tools
+description: OpenTofu (setup-opentofu) and the tools of .tool-versions
+
+inputs:
+  tools:
+    description: Space-separated tools for scripts/ci/install-tools.sh besides OpenTofu (terragrunt, trivy, tflint)
+    required: false
+    default: terragrunt
+
+runs:
+  using: composite
+  steps:
+    - name: Read the OpenTofu version
+      id: version
+      shell: bash
+      run: |
+        version=$(awk '$1 == "opentofu" { print $2 }' .tool-versions)
+        [[ -n "$version" ]] || { echo "::error::opentofu is not pinned in .tool-versions" >&2; exit 1; }
+        echo "opentofu=$version" >> "$GITHUB_OUTPUT"
+
+    # The wrapper rewrites tofu's output, which Terragrunt reads: off.
+    - name: Install OpenTofu
+      uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+      with:
+        tofu_version: ${{ steps.version.outputs.opentofu }}
+        tofu_wrapper: false
+
+    - name: Install the other tools
+      if: inputs.tools != ''
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+      run: |
+        read -ra tools <<< "$TOOLS"
+        scripts/ci/install-tools.sh "${tools[@]}"

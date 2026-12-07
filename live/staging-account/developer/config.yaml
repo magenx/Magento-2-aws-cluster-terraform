@@ -1,0 +1,388 @@
+# Settings of the developer environment (staging account).
+# Each unit reads its own sections: see units/<unit>/terragrunt.hcl. The module
+# variables check types and values, so a typo fails the plan with a clear message.
+# The account-wide budget and the GitHub OIDC provider are set in ../account.hcl.
+
+brand: &brand magenx
+codename: cloud
+
+domain: &domain "magenx.cloud"
+san: &san
+  - "*.magenx.cloud"
+aliases:
+  - *domain
+  - *san
+
+# Route 53 hosted zone of the domain: the certificate validation and DKIM
+# records are created in it. Without it, add them by hand from the foundation
+# unit outputs (certificate_validation_records, dkim_records).
+# route53_zone_id: "Z0123456789ABCDEFGHIJ"
+
+ses:
+  smtp_user: true
+
+sns:
+  topic:
+    devops:
+      email:
+        - "admin@magenx.cloud"
+    security:
+      email:
+        - "admin@magenx.cloud"
+
+vpc:
+  cidr_block: "10.0.0.0/16"
+  availability_zone_total: &availability_zone_total 2
+  enable_dns_support: true
+  enable_dns_hostnames: true
+  instance_tenancy: default
+  create_database_subnet: true
+  exclude_zone_ids:
+    - "use1-az3"
+
+nat_gateway:
+  single: true
+  instance_type: "t4g.nano"
+  ami_owner: "136693071363"
+  ami_image: "debian-13-arm64*"
+  volume_size: 10
+  firewall: true
+
+# VPC flow logs to CloudWatch Logs, encrypted with the environment key. traffic_type REJECT, ACCEPT or ALL.
+flow_logs:
+  enabled: true
+  traffic_type: REJECT
+  retention_days: 30
+
+# Data stores. Credentials go to Secrets Manager (<project>-<environment>/...),
+# endpoints to the containers as environment variables (compute unit).
+# Alarm thresholds: the data unit sets the dimensions.
+database:
+  engine: "aurora-mysql" # or "mysql" for RDS MySQL
+  engine_version: "8.0"  # a major or full version; the default minor of a major is used
+  instance_class: "db.t3.medium"
+  database_name: *brand
+  master_username: *brand
+  multi_az: false
+  autoscaling:
+    enabled: true
+    min: 1
+    max: *availability_zone_total
+  backup_retention_period: 30
+  deletion_protection: false
+  skip_final_snapshot: true
+  apply_immediately: true
+  cloudwatch_logs_exports: ["audit", "error", "general", "slowquery"]
+  performance_insights: true
+  performance_insights_retention_period: 7
+  parameters:
+    log_bin_trust_function_creators: 1
+    max_allowed_packet: 268435456
+    max_connect_errors: 10000
+    interactive_timeout: 120
+    wait_timeout: 300
+    innodb_lock_wait_timeout: 60
+    tmp_table_size: "{DBInstanceClassMemory/512}"
+    max_heap_table_size: "{DBInstanceClassMemory/512}"
+  alarms:
+    cpu: { metric_name: "CPUUtilization", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 80 }
+    memory: { metric_name: "FreeableMemory", comparison_operator: "LessThanThreshold", statistic: "Average", threshold: 120000000 }
+    connections: { metric_name: "DatabaseConnections", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 150 }
+
+cache:
+  create: true
+  engine: "valkey"
+  engine_version: "8.2"
+  parameter_group_family: "valkey8"
+  multi_az: false
+  parameters:
+    maxmemory-policy: "allkeys-lru"
+  clusters:
+    session:
+      node_type: "cache.t4g.micro"
+      num_cache_clusters: 1
+      maintenance_window: "sun:05:00-sun:09:00"
+      apply_immediately: true
+    cache:
+      node_type: "cache.t4g.micro"
+      num_cache_clusters: 1
+      maintenance_window: "sun:05:00-sun:09:00"
+      apply_immediately: true
+  alarms:
+    cpu: { metric_name: "EngineCPUUtilization", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 80 }
+    memory: { metric_name: "DatabaseMemoryUsagePercentage", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 90 }
+    evictions: { metric_name: "Evictions", comparison_operator: "GreaterThanThreshold", statistic: "Sum", threshold: 10 }
+    connections: { metric_name: "CurrConnections", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 1000 }
+
+search:
+  create: true
+  engine_version: "OpenSearch_2.19"
+  instance_type: "t3.small.search"
+  instance_count: 1
+  multi_az: false
+  volume_type: "gp3"
+  volume_size: 10
+  tls_security_policy: "Policy-Min-TLS-1-2-PFS-2023-10"
+  auto_tune: false
+  auto_software_update: false
+  alarms:
+    cluster_red: { metric_name: "ClusterStatus.red", comparison_operator: "GreaterThanThreshold", statistic: "Maximum", threshold: 0 }
+    jvm_memory: { metric_name: "JVMMemoryPressure", comparison_operator: "GreaterThanThreshold", statistic: "Maximum", threshold: 85 }
+    free_storage: { metric_name: "FreeStorageSpace", comparison_operator: "LessThanThreshold", statistic: "Minimum", threshold: 2048, period: 300 }
+
+mq:
+  create: true
+  engine_version: "3.13"
+  host_instance_type: "mq.t3.micro"
+  deployment_mode: "SINGLE_INSTANCE" # "CLUSTER_MULTI_AZ"
+  maintenance_window:
+    day_of_week: "SUNDAY"
+    time_of_day: "00:30"
+    time_zone: "GMT"
+  general_logs: true
+
+# Internal ALB behind CloudFront (edge unit). Requests for any alias go to
+# Varnish; other hosts get the fixed response. Host count alarms get the
+# target group dimension from the edge unit.
+alb:
+  ssl_policy: "ELBSecurityPolicy-TLS13-1-2-Res-2021-06"
+  enable_deletion_protection: false
+  health_check_path: "/health_check.php"
+  fixed_response:
+    status_code: "418"
+    message_body: "No targets are responding to this request"
+  alarms:
+    target_5xx: { metric_name: "HTTPCode_Target_5XX_Count", comparison_operator: "GreaterThanThreshold", statistic: "Sum", threshold: 50, period: 120, evaluation_periods: 2, treat_missing_data: "notBreaching" }
+    response_time: { metric_name: "TargetResponseTime", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 2.0, period: 120, evaluation_periods: 3 }
+    healthy_hosts: { metric_name: "HealthyHostCount", comparison_operator: "LessThanThreshold", statistic: "Minimum", threshold: 1, period: 120, evaluation_periods: 2 }
+    elb_5xx: { metric_name: "HTTPCode_ELB_5XX_Count", comparison_operator: "GreaterThanThreshold", statistic: "Sum", threshold: 5, period: 60, evaluation_periods: 1, treat_missing_data: "notBreaching" }
+
+# Container image repositories, <project>-<environment>/<name>. IMMUTABLE tags
+# and force_delete false are the defaults; this development environment
+# keeps re-pushable tags such as latest.
+ecr:
+  keep_images: 10
+  repository:
+    php:
+      image_tag_mutability: "MUTABLE"
+      force_delete: true
+    nginx:
+      image_tag_mutability: "MUTABLE"
+      force_delete: true
+    varnish:
+      image_tag_mutability: "MUTABLE"
+      force_delete: true
+    cron:
+      image_tag_mutability: "MUTABLE"
+      force_delete: true
+    magento:
+      image_tag_mutability: "MUTABLE"
+      force_delete: true
+
+# GitHub Actions jobs that push the images: the repository that builds them and
+# the GitHub environment of the push job (default <environment>-images).
+image_push:
+  repository: "magenx/Magento-2-docker-configuration"
+  environment: "developer-images"
+
+# Magento in the containers. root_path is MAGENTO_ROOT_PATH of the images
+# (default /opt/<brand>/magento): the EFS access points mount under it and the
+# app runs from <root_path>/public/current. environment goes to the app
+# containers (php, cron, magento), for example ADMIN_PATH. Media is Magento
+# remote storage (aws-s3) on the media bucket, served by CloudFront under /media/.
+magento:
+  root_path: "/opt/magenx/magento"
+  environment: {}
+
+# ECS on EC2 (compute unit): one cluster, one Auto Scaling group and capacity
+# provider per fleet (varnish, backend). Services pick a fleet by kind and run
+# the images of ecr.repository. app containers get the data hosts and secrets;
+# mount_efs containers mount the EFS access points. load_balancer puts a
+# container behind the ALB; service_connect makes it reachable by alias.
+ecs:
+  container_insights: "enabled"
+  cpu_architecture: "ARM64"
+  target_capacity: 100
+  minimum_scaling_step_size: 1
+  maximum_scaling_step_size: 2
+  log_retention_days: 30
+  fleet:
+    varnish:
+      instance_type: "t4g.medium" # used without asg.instance_requirements
+      min_size: 1
+      max_size: 2
+      volume_size: 30
+    backend:
+      instance_type: "t4g.large"
+      min_size: 2 # *availability_zone_total
+      max_size: 6
+      volume_size: 30
+  service:
+    # One task: Magento purges reach one Varnish task through Service Connect.
+    varnish:
+      kind: "varnish"
+      cpu: 1024
+      memory: 1536
+      desired_count: 1
+      min_count: 1
+      max_count: 1
+      load_balancer: { container: "varnish", port: 80 }
+      service_connect: { container: "varnish", port: 80, alias: "varnish" }
+      containers:
+        varnish:
+          image: "varnish"
+          port: 80
+          command: ["-F", "-a", ":80", "-T", "127.0.0.1:6082", "-f", "/etc/varnish/default.vcl", "-S", "/etc/varnish/secret", "-s", "malloc,768M", "-I", "/etc/varnish/varnish_params"]
+          tmpfs:
+            /var/lib/varnish/varnishd: { size: 256, mount_options: ["exec", "noatime", "nodiratime"] }
+    # nginx and php-fpm in one task: nginx passes PHP to 127.0.0.1:9000.
+    backend:
+      kind: "backend"
+      cpu: 2048
+      memory: 3072
+      desired_count: 2
+      min_count: 2
+      max_count: 6
+      service_connect: { container: "nginx", port: 80, alias: "nginx" }
+      containers:
+        nginx:
+          image: "nginx"
+          port: 80
+          mount_efs: true
+          depends_on: { php: "START" }
+          tmpfs:
+            /tmp: { size: 64 }
+            /var/cache/nginx: { size: 256 }
+            /var/log/nginx: { size: 64 }
+        php:
+          image: "php"
+          app: true
+          mount_efs: true
+          entrypoint: ["php-fpm", "-F"]
+          tmpfs:
+            /tmp: { size: 256 }
+    # Magento cron (supercronic with the image crontab); it also starts the
+    # queue consumers.
+    cron:
+      kind: "backend"
+      cpu: 512
+      memory: 1024
+      containers:
+        cron:
+          image: "cron"
+          app: true
+          mount_efs: true
+          entrypoint: ["/usr/local/bin/supercronic"]
+          command: ["/opt/magenx/magento/crontab"]
+          tmpfs:
+            /tmp: { size: 128 }
+  # Task definitions without a service. The release unit runs magento with
+  # setup:upgrade --keep-generated after each release (release.setup).
+  task:
+    magento:
+      kind: "backend"
+      cpu: 1024
+      memory: 2048
+      containers:
+        magento:
+          image: "magento"
+          app: true
+          mount_efs: true
+          tmpfs:
+            /tmp: { size: 256 }
+  alarms:
+    cpu: { metric_name: "CPUUtilization", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 85, evaluation_periods: 5 }
+    memory: { metric_name: "MemoryUtilization", comparison_operator: "GreaterThanThreshold", statistic: "Average", threshold: 90, evaluation_periods: 5 }
+
+# Shared by the fleets. With instance_requirements the fleets pick instance
+# types by attribute; spot adds Spot capacity above each fleet's min_size.
+asg:
+  multi_az: false
+  instance_warmup: 60
+  spot: true
+  spot_allocation_strategy: "price-capacity-optimized"
+  instance_requirements:
+    vcpu_min: 2
+    vcpu_max: 4
+    memory_mib_min: 4096
+    memory_mib_max: 8192
+    burstable_performance: "included"
+    instance_generations: ["current"]
+
+# S3 buckets, <project>-<environment>-<role>-<account id>. force_destroy is
+# off by default; this development environment allows deleting full buckets.
+s3:
+  bucket:
+    media:
+      intelligent_tiering: true
+      force_destroy: true
+    releases:
+      versioning: true
+      eventbridge: true
+      force_destroy: true
+    backup:
+      versioning: true
+      force_destroy: true
+    logs:
+      expire_days: 90
+      force_destroy: true
+
+# EFS access points. 65532 is the user of the hardened images (php, nginx,
+# cron, magento), so files written through the access points belong to it.
+efs:
+  public:
+    uid: "65532"
+    gid: "65532"
+    permissions: "750"
+    read_only: true
+  shared:
+    uid: "65532"
+    gid: "65532"
+    permissions: "770"
+    read_only: false
+  releases:
+    uid: "65532"
+    gid: "65532"
+    permissions: "750"
+    read_only: true
+
+# Release deployment (release unit): uploading <key_prefix><name>.tar.gz to the
+# releases bucket unpacks it on EFS as releases/<name>, switches
+# public/current to it, runs setup:upgrade in the magento task (ecs.task) and
+# redeploys the backend services. A failed setup:upgrade switches back.
+release:
+  key_prefix: ""
+  keep_releases: 5
+  build_timeout: 30
+  setup:
+    task: "magento"
+
+# CloudFront (edge unit): pages go to Varnish uncached; static_paths are cached
+# from the ALB, media_paths from the media bucket.
+cloudfront:
+  price_class: "PriceClass_100"
+  http_version: "http2and3"
+  is_ipv6_enabled: true
+  minimum_protocol_version: "TLSv1.3_2025" # TLS 1.3 only; TLSv1.2_2025 admits TLS 1.2 clients
+  origin_read_timeout: 60
+  origin_shield: false
+  wait_for_deployment: false
+  retain_on_delete: false
+  monitoring_subscription: false
+  static_paths: ["/static/*"]
+  media_paths: ["/media/*"]
+
+waf:
+  log_retention_days: 30
+  restricted_countries: [CN, RU, IR, KP, SD, SY, CU]
+  whitelist_ip:
+    - "66.249.68.2/32"
+    - "192.30.252.0/22"
+    - "185.199.108.0/22"
+    - "140.82.112.0/20"
+  blacklist_ip:
+    - "47.79.0.0/17"
+    - "47.79.128.0/19"
+    - "47.80.0.0/15"
+    - "47.82.0.0/17"
+    - "47.83.0.0/16"

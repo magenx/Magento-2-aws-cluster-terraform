@@ -1,0 +1,23 @@
+# OpenTofu / Terraform working files
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.plan.out
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# Terragrunt
+.terragrunt-cache/
+.terragrunt-stack/
+
+# Local environment
+.env
+.env.*
+.DS_Store

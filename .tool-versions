@@ -1,0 +1,5 @@
+opentofu 1.13.11
+terragrunt 1.2.4
+trivy 0.76.2
+pre-commit 4.7.0
+tflint 0.66.0

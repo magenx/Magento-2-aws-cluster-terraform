@@ -1,0 +1,51 @@
+# Signs the job in to an AWS account with GitHub OIDC (aws-actions/configure-aws-credentials): no AWS keys are stored
+# in GitHub. The role is <name>-ci-<role> in the account of live/<account>/account.hcl, in the region of
+# live/common.hcl. The job needs "permissions: id-token: write" and the GitHub environment the role trusts
+# (live/README.md). Run actions/checkout first.
+name: AWS credentials
+description: Assume the CI role of an account with GitHub OIDC
+
+inputs:
+  account:
+    description: The live/<account> directory
+    required: true
+  role:
+    description: plan (read-only) or apply
+    required: true
+  session-seconds:
+    description: Session length; at most the role's maximum session duration
+    required: false
+    default: "3600"
+
+runs:
+  using: composite
+  steps:
+    - name: Find the role
+      id: role
+      shell: bash
+      env:
+        ACCOUNT_DIR: ${{ inputs.account }}
+        ROLE: ${{ inputs.role }}
+      run: |
+        [[ "$ROLE" == plan || "$ROLE" == apply ]] || { echo "::error::role must be plan or apply" >&2; exit 1; }
+        hcl_string() { sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"([^\"]*)\".*/\\1/p" "$2" | head -n 1; }
+        account_id=$(hcl_string account_id "$ACCOUNT_DIR/account.hcl")
+        name=$(hcl_string name live/common.hcl)
+        region=$(hcl_string region live/common.hcl)
+        [[ "$account_id" =~ ^[0-9]{12}$ && "$account_id" != 000000000000 ]] || {
+          echo "::error::set account_id in $ACCOUNT_DIR/account.hcl" >&2
+          exit 1
+        }
+        [[ "$region" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]$ ]] || { echo "::error::set region in live/common.hcl" >&2; exit 1; }
+        {
+          echo "arn=arn:aws:iam::$account_id:role/$name-ci-$ROLE"
+          echo "region=$region"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Assume the role
+      uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      with:
+        role-to-assume: ${{ steps.role.outputs.arn }}
+        aws-region: ${{ steps.role.outputs.region }}
+        role-duration-seconds: ${{ inputs.session-seconds }}
+        role-session-name: github-${{ github.run_id }}-${{ github.run_attempt }}
