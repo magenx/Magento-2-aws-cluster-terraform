@@ -47,3 +47,8 @@ output "access_analyzer_arn" {
   description = "ARN of the account IAM Access Analyzer. Null when audit.access_analyzer is false."
   value       = one(aws_accessanalyzer_analyzer.account[*].arn)
 }
+
+output "security_alerts_topic_arn" {
+  description = "SNS topic for the IAM Access Analyzer findings. Null when audit.access_analyzer is false."
+  value       = one(aws_sns_topic.security[*].arn)
+}

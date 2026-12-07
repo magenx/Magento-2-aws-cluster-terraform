@@ -91,7 +91,7 @@ variable "cost_anomaly_threshold_percent" {
 }
 
 variable "alert_emails" {
-  description = "Email addresses subscribed to the budget and cost anomaly alerts. Each one must confirm the subscription."
+  description = "Email addresses subscribed to the budget, cost anomaly and Access Analyzer alerts. Each one must confirm each subscription."
   type        = list(string)
 
   validation {

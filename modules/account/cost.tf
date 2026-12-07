@@ -33,10 +33,29 @@ data "aws_iam_policy_document" "alerts_key" {
       values   = [local.account_id]
     }
   }
+
+  # The security alert topic (audit.tf) shares this key.
+  dynamic "statement" {
+    for_each = var.audit.access_analyzer ? [1] : []
+    content {
+      sid       = "EventBridgePublish"
+      actions   = ["kms:Decrypt", "kms:GenerateDataKey*"]
+      resources = ["*"]
+      principals {
+        type        = "Service"
+        identifiers = ["events.amazonaws.com"]
+      }
+      condition {
+        test     = "StringEquals"
+        variable = "aws:SourceAccount"
+        values   = [local.account_id]
+      }
+    }
+  }
 }
 
 resource "aws_kms_key" "alerts" {
-  description             = "${var.name}: cost alert topic encryption"
+  description             = "${var.name}: cost and security alert topic encryption"
   enable_key_rotation     = true
   deletion_window_in_days = 30
   policy                  = data.aws_iam_policy_document.alerts_key.json

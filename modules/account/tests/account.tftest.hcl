@@ -39,6 +39,9 @@ mock_provider "aws" {
   mock_resource "aws_accessanalyzer_analyzer" {
     defaults = { arn = "arn:aws:access-analyzer:eu-west-1:111111111111:analyzer/magenx-account" }
   }
+  mock_resource "aws_cloudwatch_event_rule" {
+    defaults = { arn = "arn:aws:events:eu-west-1:111111111111:rule/magenx-access-analyzer-findings" }
+  }
   mock_resource "aws_ce_anomaly_monitor" {
     defaults = { arn = "arn:aws:ce::111111111111:anomalymonitor/00000000-0000-0000-0000-000000000000" }
   }
@@ -180,6 +183,29 @@ run "audit" {
     condition     = aws_accessanalyzer_analyzer.account[0].type == "ACCOUNT" && aws_accessanalyzer_analyzer.account[0].analyzer_name == "magenx-account"
     error_message = "Account access analyzer (free external access findings)."
   }
+  assert {
+    condition = (
+      jsondecode(aws_cloudwatch_event_rule.access_analyzer[0].event_pattern).source == ["aws.access-analyzer"] &&
+      jsondecode(aws_cloudwatch_event_rule.access_analyzer[0].event_pattern).detail.status == ["ACTIVE"]
+    )
+    error_message = "The rule matches active Access Analyzer findings."
+  }
+  assert {
+    condition     = aws_sns_topic.security[0].name == "magenx-security-alerts" && aws_sns_topic.security[0].kms_master_key_id == "alias/magenx-cost-alerts"
+    error_message = "Findings go to <name>-security-alerts, encrypted with the alerts key."
+  }
+  assert {
+    condition     = toset(keys(aws_sns_topic_subscription.security_email)) == toset(["admin@example.com"])
+    error_message = "The alert emails subscribe to the security topic."
+  }
+  assert {
+    condition     = jsonencode(one(data.aws_iam_policy_document.security_topic[0].statement[0].condition).values) == jsonencode(["arn:aws:events:eu-west-1:111111111111:rule/magenx-access-analyzer-findings"])
+    error_message = "Only the findings rule may publish to the security topic."
+  }
+  assert {
+    condition     = length(data.aws_iam_policy_document.alerts_key.statement) == 3
+    error_message = "The alerts key admits EventBridge for the security topic."
+  }
 }
 
 run "audit_off" {
@@ -190,7 +216,7 @@ run "audit_off" {
   }
 
   assert {
-    condition     = length(aws_cloudtrail.audit) == 0 && length(aws_s3_bucket.audit) == 0 && length(aws_kms_key.audit) == 0 && length(aws_accessanalyzer_analyzer.account) == 0
+    condition     = length(aws_cloudtrail.audit) == 0 && length(aws_s3_bucket.audit) == 0 && length(aws_kms_key.audit) == 0 && length(aws_accessanalyzer_analyzer.account) == 0 && length(aws_sns_topic.security) == 0 && length(aws_sns_topic_subscription.security_email) == 0 && length(data.aws_iam_policy_document.alerts_key.statement) == 2
     error_message = "audit switches create nothing when off."
   }
 }

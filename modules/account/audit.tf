@@ -7,13 +7,16 @@
 #     file validation. Logs expire after audit.log_retention_days (PCI DSS keeps one year). No Glacier transition:
 #     CloudTrail files are smaller than 128 KB, which S3 lifecycle does not transition by default.
 #   - The account analyzer reports resources shared outside the account (S3, KMS, IAM roles, secrets, ...).
+#   - Active analyzer findings go by email to the security alert topic (below).
 # Turn audit.cloudtrail off where an organization trail already covers the account.
 # # ---------------------------------------------------------------------------------------------------------------------#
 locals {
-  audit_trail_name = "${var.name}-audit"
-  audit_trail_arn  = "arn:${local.partition}:cloudtrail:${local.region}:${local.account_id}:trail/${local.audit_trail_name}"
-  audit_bucket     = "${var.name}-audit-${local.account_id}"
-  audit_bucket_arn = "arn:${local.partition}:s3:::${local.audit_bucket}"
+  audit_trail_name  = "${var.name}-audit"
+  audit_trail_arn   = "arn:${local.partition}:cloudtrail:${local.region}:${local.account_id}:trail/${local.audit_trail_name}"
+  audit_bucket      = "${var.name}-audit-${local.account_id}"
+  audit_bucket_arn  = "arn:${local.partition}:s3:::${local.audit_bucket}"
+  findings_rule     = "${var.name}-access-analyzer-findings"
+  findings_rule_arn = "arn:${local.partition}:events:${local.region}:${local.account_id}:rule/${local.findings_rule}"
 }
 
 data "aws_iam_policy_document" "audit_key" {
@@ -231,4 +234,81 @@ resource "aws_accessanalyzer_analyzer" "account" {
   count         = var.audit.access_analyzer ? 1 : 0
   analyzer_name = "${var.name}-account"
   type          = "ACCOUNT"
+}
+
+# # ---------------------------------------------------------------------------------------------------------------------#
+# Access Analyzer findings by email: an EventBridge rule sends each active finding to the security alert topic, which
+# the alert_emails subscribe to (each address confirms once). The topic shares the alerts key of cost.tf.
+# # ---------------------------------------------------------------------------------------------------------------------#
+resource "aws_sns_topic" "security" {
+  count             = var.audit.access_analyzer ? 1 : 0
+  name              = "${var.name}-security-alerts"
+  kms_master_key_id = aws_kms_alias.alerts.name
+}
+
+data "aws_iam_policy_document" "security_topic" {
+  count = var.audit.access_analyzer ? 1 : 0
+
+  statement {
+    sid       = "EventBridgePublish"
+    actions   = ["SNS:Publish"]
+    resources = [aws_sns_topic.security[0].arn]
+    principals {
+      type        = "Service"
+      identifiers = ["events.amazonaws.com"]
+    }
+    condition {
+      test     = "ArnEquals"
+      variable = "aws:SourceArn"
+      values   = [local.findings_rule_arn]
+    }
+  }
+}
+
+resource "aws_sns_topic_policy" "security" {
+  count  = var.audit.access_analyzer ? 1 : 0
+  arn    = aws_sns_topic.security[0].arn
+  policy = data.aws_iam_policy_document.security_topic[0].json
+}
+
+resource "aws_sns_topic_subscription" "security_email" {
+  for_each  = var.audit.access_analyzer ? toset(var.alert_emails) : toset([])
+  topic_arn = aws_sns_topic.security[0].arn
+  protocol  = "email"
+  endpoint  = each.value
+}
+
+# New and changed findings that are still active; archived and resolved ones are not sent.
+resource "aws_cloudwatch_event_rule" "access_analyzer" {
+  count       = var.audit.access_analyzer ? 1 : 0
+  name        = local.findings_rule
+  description = "Active IAM Access Analyzer findings to ${var.name}-security-alerts"
+  event_pattern = jsonencode({
+    source      = ["aws.access-analyzer"]
+    detail-type = ["Access Analyzer Finding"]
+    detail = {
+      status = ["ACTIVE"]
+    }
+  })
+}
+
+resource "aws_cloudwatch_event_target" "access_analyzer" {
+  count     = var.audit.access_analyzer ? 1 : 0
+  rule      = aws_cloudwatch_event_rule.access_analyzer[0].name
+  target_id = "security-alerts"
+  arn       = aws_sns_topic.security[0].arn
+
+  input_transformer {
+    input_paths = {
+      account  = "$.account"
+      region   = "$.region"
+      type     = "$.detail.resourceType"
+      resource = "$.detail.resource"
+      public   = "$.detail.isPublic"
+      finding  = "$.detail.id"
+    }
+    input_template = "\"IAM Access Analyzer, account <account>, <region>: <type> <resource> is shared outside the account (public: <public>). Finding <finding>: review it in the IAM console, then archive it or remove the access.\""
+  }
+
+  depends_on = [aws_sns_topic_policy.security]
 }

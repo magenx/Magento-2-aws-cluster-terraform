@@ -229,7 +229,7 @@ Prices change by region and over time, so this repository states no total. Estim
 - KMS encryption for state, logs, EBS, EFS, secrets and queues; TLS to every data store; IMDSv2 only.
 - Secrets in Secrets Manager, read by ECS at task start; OpenTofu state and plans encrypted with KMS.
 - Least-privilege task roles per fleet; CI roles per account, trusted by GitHub environment.
-- CloudTrail in every region (management events, log file validation, one year in S3) and IAM Access Analyzer per account.
+- CloudTrail in every region (management events, log file validation, one year in S3) and IAM Access Analyzer per account, with findings by email.
 - Trivy and TFLint on every pull request.
 
 <br />

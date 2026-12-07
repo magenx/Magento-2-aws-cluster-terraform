@@ -71,7 +71,9 @@ two environments in one account would collide on them.
 - **Audit (S10, lean):** a multi-region CloudTrail trail of management
   events (the free first copy) with log file validation, to a versioned
   bucket `<name>-audit-<account id>` encrypted with its own key and expired
-  after `audit.log_retention_days` (365); and an account IAM Access Analyzer.
+  after `audit.log_retention_days` (365); and an account IAM Access Analyzer
+  whose active findings an EventBridge rule sends to the
+  `<name>-security-alerts` topic (the `alert_emails`).
   Left out for cost: AWS Config, Security Hub, GuardDuty, CloudTrail data
   events, Insights and CloudWatch Logs delivery. Add them if the store comes
   into fuller PCI DSS scope (card data entered on its own pages).
