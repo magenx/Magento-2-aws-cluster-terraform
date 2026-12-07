@@ -3,7 +3,7 @@ terraform {
   required_providers {
     aws = {
       source  = "hashicorp/aws"
-      version = "6.16.0"
+      version = "6.75.0"
       # CloudFront certificates and web ACLs. live/root.hcl generates this provider.
       configuration_aliases = [aws.us-east-1]
     }
