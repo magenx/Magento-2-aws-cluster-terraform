@@ -291,13 +291,10 @@ Progress:
   VPC flow logs (REJECT by default, `flow_logs` in `config.yaml`) go to the
   log group `/aws/vpc/<name_prefix>/flow-logs`, encrypted with the
   environment key, through a delivery role scoped to the account's flow logs
-  (S10). Limits of `magenx/vpc` 1.2.0 that need an upstream release before
-  `staging` joins `developer` in the staging account: the SSM document name
-  `EC2NATSetup` is fixed, so the second environment fails; the NAT security
-  group admits all traffic from `0.0.0.0/0`; an unused interface endpoint
-  security group allows all egress; the public subnets assign public IPs on
-  launch. Fixes for all four are prepared for the module; once released,
-  bump `version` in `modules/network/main.tf`.
+  (S10). `magenx/vpc` 1.2.1 scopes the NAT setup document per project (so
+  `staging` can join `developer` in the staging account), admits only the
+  VPC CIDR to the NAT instances, has no unused endpoint security group and
+  assigns no public IPs on launch.
 - [x] `registry`: repositories named `<name_prefix>/<image>`, IMMUTABLE tags
   and no `force_delete` unless `config.yaml` says otherwise, a lifecycle
   policy that expires untagged images first and keeps the newest tagged ones
