@@ -33,6 +33,12 @@ mock_provider "aws" {
   mock_resource "aws_sns_topic" {
     defaults = { arn = "arn:aws:sns:eu-west-1:111111111111:magenx-cost-alerts" }
   }
+  mock_resource "aws_cloudtrail" {
+    defaults = { arn = "arn:aws:cloudtrail:eu-west-1:111111111111:trail/magenx-audit" }
+  }
+  mock_resource "aws_accessanalyzer_analyzer" {
+    defaults = { arn = "arn:aws:access-analyzer:eu-west-1:111111111111:analyzer/magenx-account" }
+  }
   mock_resource "aws_ce_anomaly_monitor" {
     defaults = { arn = "arn:aws:ce::111111111111:anomalymonitor/00000000-0000-0000-0000-000000000000" }
   }
@@ -139,6 +145,56 @@ run "staging_account" {
   }
 }
 
+run "audit" {
+  command = plan
+
+  assert {
+    condition = (
+      aws_cloudtrail.audit[0].name == "magenx-audit" &&
+      aws_cloudtrail.audit[0].is_multi_region_trail &&
+      aws_cloudtrail.audit[0].include_global_service_events &&
+      aws_cloudtrail.audit[0].enable_log_file_validation
+    )
+    error_message = "One multi-region trail with global events and log file validation."
+  }
+  assert {
+    condition     = length(aws_cloudtrail.audit[0].event_selector) == 0 && length(aws_cloudtrail.audit[0].advanced_event_selector) == 0 && length(aws_cloudtrail.audit[0].insight_selector) == 0
+    error_message = "Management events only: no data events or Insights (billed)."
+  }
+  assert {
+    condition     = aws_s3_bucket.audit[0].bucket == "magenx-audit-111111111111" && aws_kms_alias.audit[0].name == "alias/magenx-audit"
+    error_message = "Audit bucket <name>-audit-<account id> and key alias/<name>-audit."
+  }
+  assert {
+    condition     = one(one(aws_s3_bucket_lifecycle_configuration.audit[0].rule).expiration).days == 365 && aws_s3_bucket_versioning.audit[0].versioning_configuration[0].status == "Enabled"
+    error_message = "Logs kept 365 days by default, in a versioned bucket."
+  }
+  assert {
+    condition = (
+      one(data.aws_iam_policy_document.audit_bucket[0].statement[1].resources) == "arn:aws:s3:::magenx-audit-111111111111/AWSLogs/111111111111/*" &&
+      jsonencode(one([for c in data.aws_iam_policy_document.audit_bucket[0].statement[1].condition : c.values if c.variable == "aws:SourceArn"])) == jsonencode(["arn:aws:cloudtrail:eu-west-1:111111111111:trail/magenx-audit"])
+    )
+    error_message = "Only this account's trail writes, under AWSLogs/<account id>/."
+  }
+  assert {
+    condition     = aws_accessanalyzer_analyzer.account[0].type == "ACCOUNT" && aws_accessanalyzer_analyzer.account[0].analyzer_name == "magenx-account"
+    error_message = "Account access analyzer (free external access findings)."
+  }
+}
+
+run "audit_off" {
+  command = plan
+
+  variables {
+    audit = { cloudtrail = false, access_analyzer = false }
+  }
+
+  assert {
+    condition     = length(aws_cloudtrail.audit) == 0 && length(aws_s3_bucket.audit) == 0 && length(aws_kms_key.audit) == 0 && length(aws_accessanalyzer_analyzer.account) == 0
+    error_message = "audit switches create nothing when off."
+  }
+}
+
 run "production_account" {
   command = plan
 
@@ -178,7 +234,8 @@ run "rejects_bad_input" {
   variables {
     github_repository = "not-a-repository"
     environments      = []
+    audit             = { log_retention_days = 30 }
   }
 
-  expect_failures = [var.github_repository, var.environments]
+  expect_failures = [var.github_repository, var.environments, var.audit]
 }

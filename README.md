@@ -97,7 +97,7 @@ live/         one directory per AWS account and environment
   common.hcl                          region, resource prefix, GitHub repository
   root.hcl                            S3 backend, state encryption, providers
   staging-account/account.hcl         account ID, environments, budget
-  staging-account/account/            account unit: state bucket and key, CI roles, cost alerts
+  staging-account/account/            account unit: state bucket and key, CI roles, cost alerts, CloudTrail, Access Analyzer
   staging-account/developer/          config.yaml + terragrunt.stack.hcl
   production-account/...
 scripts/ci/   install the tools, checks, plan and apply, smoke test
@@ -229,6 +229,7 @@ Prices change by region and over time, so this repository states no total. Estim
 - KMS encryption for state, logs, EBS, EFS, secrets and queues; TLS to every data store; IMDSv2 only.
 - Secrets in Secrets Manager, read by ECS at task start; OpenTofu state and plans encrypted with KMS.
 - Least-privilege task roles per fleet; CI roles per account, trusted by GitHub environment.
+- CloudTrail in every region (management events, log file validation, one year in S3) and IAM Access Analyzer per account.
 - Trivy and TFLint on every pull request.
 
 <br />

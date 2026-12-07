@@ -99,3 +99,18 @@ variable "alert_emails" {
     error_message = "alert_emails needs at least one valid email address."
   }
 }
+
+variable "audit" {
+  description = "Account audit: a CloudTrail trail of management events to S3, kept log_retention_days, and an IAM Access Analyzer. Set cloudtrail false where an organization trail covers the account."
+  type = object({
+    cloudtrail         = optional(bool, true)
+    log_retention_days = optional(number, 365)
+    access_analyzer    = optional(bool, true)
+  })
+  default = {}
+
+  validation {
+    condition     = var.audit.log_retention_days >= 90
+    error_message = "audit.log_retention_days must be at least 90 (CloudTrail event history already keeps 90 days)."
+  }
+}

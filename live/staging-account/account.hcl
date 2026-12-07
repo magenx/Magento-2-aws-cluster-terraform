@@ -20,6 +20,14 @@ locals {
   # BASIC: scan on push, free. ENHANCED: continuous scans with Amazon Inspector, billed per image.
   ecr_scan_type = "BASIC"
 
+  # CloudTrail (management events to S3, log_retention_days) and IAM Access Analyzer. Both
+  # nearly free. Set cloudtrail = false where an organization trail covers the account.
+  audit = {
+    cloudtrail         = true
+    log_retention_days = 365
+    access_analyzer    = true
+  }
+
   # Monthly cost forecast alerts, in USD, and who receives them.
   budget_limit_amount = 800
   alert_emails        = ["admin@magenx.cloud"]

@@ -32,3 +32,18 @@ output "cost_alerts_topic_arn" {
   description = "SNS topic for the budget and cost anomaly alerts."
   value       = aws_sns_topic.cost.arn
 }
+
+output "audit_bucket" {
+  description = "S3 bucket of the CloudTrail logs. Null when audit.cloudtrail is false."
+  value       = one(aws_s3_bucket.audit[*].bucket)
+}
+
+output "cloudtrail_arn" {
+  description = "ARN of the account trail. Null when audit.cloudtrail is false."
+  value       = one(aws_cloudtrail.audit[*].arn)
+}
+
+output "access_analyzer_arn" {
+  description = "ARN of the account IAM Access Analyzer. Null when audit.access_analyzer is false."
+  value       = one(aws_accessanalyzer_analyzer.account[*].arn)
+}

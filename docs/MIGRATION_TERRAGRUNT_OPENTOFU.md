@@ -68,8 +68,13 @@ two environments in one account would collide on them.
   per account and region.
 - **Cost:** the Cost Explorer anomaly monitor and subscription (one service
   monitor per account), and the account budget.
-- **Later:** the security baseline from S10 (CloudTrail, GuardDuty, Security
-  Hub, AWS Config, IAM Access Analyzer).
+- **Audit (S10, lean):** a multi-region CloudTrail trail of management
+  events (the free first copy) with log file validation, to a versioned
+  bucket `<name>-audit-<account id>` encrypted with its own key and expired
+  after `audit.log_retention_days` (365); and an account IAM Access Analyzer.
+  Left out for cost: AWS Config, Security Hub, GuardDuty, CloudTrail data
+  events, Insights and CloudWatch Logs delivery. Add them if the store comes
+  into fuller PCI DSS scope (card data entered on its own pages).
 
 ### Per environment
 

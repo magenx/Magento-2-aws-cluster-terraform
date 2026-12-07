@@ -1,5 +1,5 @@
 # Account-wide resources: state bucket and key, GitHub OIDC provider, CI roles,
-# ECR registry scanning, cost alerts. Values come from ../account.hcl.
+# ECR registry scanning, cost alerts, CloudTrail and IAM Access Analyzer. Values come from ../account.hcl.
 # First run in a new account: see the bootstrap in live/README.md.
 include "root" {
   path   = find_in_parent_folders("root.hcl")
@@ -24,4 +24,5 @@ inputs = {
   ecr_scan_type               = local.account.ecr_scan_type
   budget_limit_amount         = local.account.budget_limit_amount
   alert_emails                = local.account.alert_emails
+  audit                       = try(local.account.audit, {})
 }
