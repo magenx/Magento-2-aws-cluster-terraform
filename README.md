@@ -94,7 +94,6 @@ flowchart LR
 modules/      OpenTofu modules, one per unit, each with mocked tests (tofu test)
 units/        Terragrunt units: which module, which config.yaml sections, which dependencies
 live/         one directory per AWS account and environment
-  common.hcl                          region, resource prefix, GitHub repository
   root.hcl                            S3 backend, state encryption, providers
   staging-account/account.hcl         account ID, environments, budget
   staging-account/account/            account unit: state bucket and key, CI roles, cost alerts, CloudTrail, Access Analyzer
@@ -136,9 +135,11 @@ Units of an environment, in dependency order:
 
 ## :rocket: First deployment
 
-1. Set `region` in [`live/common.hcl`](live/common.hcl), and `account_id`, `alert_emails` and the budget in each
-   `live/<account>/account.hcl`. Until then every run stops before calling AWS.
-2. Review `live/<account>/<environment>/config.yaml`: brand, domain, sizes, alert emails.
+1. Set the GitHub repository variables listed in [`.env.example`](.env.example): `AWS_REGION`, `PROJECT_NAME` and,
+   per account, `<PREFIX>_ACCOUNT_ID` and `<PREFIX>_ALERT_EMAILS`. CI skips an account without them, and a local run
+   stops before calling AWS. Nothing about the installation is hard-coded in the files.
+2. Review `live/<account>/account.hcl` (budget, scanning, audit) and `live/<account>/<environment>/config.yaml`
+   (brand, domain, sizes).
 3. Bootstrap each account once, as an administrator: state bucket, state key and CI roles
    ([live/README.md](live/README.md#bootstrap-an-account)).
 4. Merge to `module`. CI applies the account units and the environments in dependency order.

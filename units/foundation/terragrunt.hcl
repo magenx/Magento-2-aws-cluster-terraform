@@ -13,11 +13,12 @@ locals {
   config = include.root.locals.config
 }
 
+# An alert topic without its own email list in config.yaml mails the account's <PREFIX>_ALERT_EMAILS.
 inputs = {
   domain                    = local.config.domain
   subject_alternative_names = try(local.config.san, [])
   route53_zone_id           = try(local.config.route53_zone_id, null)
-  alert_topics              = { for topic, settings in local.config.sns.topic : topic => settings.email }
+  alert_topics              = { for topic, settings in local.config.sns.topic : topic => try(settings.email, include.root.locals.alert_emails) }
   waf                       = try(local.config.waf, {})
   smtp_user                 = try(local.config.ses.smtp_user, true)
   ecs_services              = keys(local.config.ecs.fleet)

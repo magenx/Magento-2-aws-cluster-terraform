@@ -11,6 +11,16 @@ on:
 permissions:
   contents: read
 
+# The identity of this installation: GitHub repository variables (Settings, Secrets and variables, Actions,
+# Variables). live/root.hcl and the scripts read them; an account without them is skipped. See .env.example.
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  PROJECT_NAME: ${{ vars.PROJECT_NAME }}
+  STAGING_ACCOUNT_ID: ${{ vars.STAGING_ACCOUNT_ID }}
+  STAGING_ALERT_EMAILS: ${{ vars.STAGING_ALERT_EMAILS }}
+  PRODUCTION_ACCOUNT_ID: ${{ vars.PRODUCTION_ACCOUNT_ID }}
+  PRODUCTION_ALERT_EMAILS: ${{ vars.PRODUCTION_ALERT_EMAILS }}
+
 jobs:
   drift:
     name: Drift ${{ matrix.environment }}

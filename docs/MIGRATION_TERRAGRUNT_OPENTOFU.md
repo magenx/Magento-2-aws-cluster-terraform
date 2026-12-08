@@ -27,7 +27,6 @@ modules/                        OpenTofu modules, one per unit
   _shared/                      providers, common variables and locals, copied into every unit
 units/                          Terragrunt unit definitions: source module, dependencies, inputs
 live/
-  common.hcl                    region, resource prefix, GitHub repository
   root.hcl                      backend, providers, state encryption, common inputs
   staging-account/
     account.hcl                 account ID and account-wide settings
@@ -176,7 +175,8 @@ Each phase is one or more pull requests. CI must be green before the next one.
 
 1. `live/common.hcl`, `live/root.hcl` and `modules/_shared`:
    - `common.hcl`: the region, the resource prefix (`name`) and the GitHub
-     repository, set once;
+     repository, set once (later replaced by environment variables, so the
+     repository works as a template: see below);
    - backend: S3 in the unit's account, `use_lockfile`, SSE-KMS with the
      state key; a local file while an account is bootstrapped;
    - state and plan encryption (`aws_kms` key provider, `aes_gcm`,
@@ -197,9 +197,13 @@ Each phase is one or more pull requests. CI must be green before the next one.
    - `tofu test` with a mocked provider: the staging and production settings,
      and rejected input.
 
-The placeholders fail closed: `root.hcl` refuses the region `REPLACE-ME`,
-and the provider refuses every account but the one in `account.hcl`
-(`000000000000` until it is set).
+The installation's identity is not in the files: `root.hcl` reads
+`AWS_REGION`, `PROJECT_NAME`, `GITHUB_REPOSITORY` and, per
+`live/<prefix>-account`, `<PREFIX>_ACCOUNT_ID` and `<PREFIX>_ALERT_EMAILS`
+from the environment (GitHub repository variables in CI, `.env` locally), and
+stops with a message naming any that is missing. The provider refuses every
+account but that one. The repository works as a template: set the variables,
+bootstrap the accounts, merge.
 
 Bootstrap each account once. An administrator runs it from a workstation,
 because the CI roles do not exist yet. The steps are in
@@ -428,8 +432,9 @@ workstation:
   releases, each checked against its release checksum file.
 - `.github/actions/aws-credentials` signs the job in with the official
   `aws-actions/configure-aws-credentials` action and the job's OIDC token,
-  as the account's `<name>-ci-plan` or `<name>-ci-apply` role. The account
-  comes from `account.hcl` and the name and region from `common.hcl`.
+  as the account's `<PROJECT_NAME>-ci-plan` or `<PROJECT_NAME>-ci-apply`
+  role, from the GitHub variables `<PREFIX>_ACCOUNT_ID`, `PROJECT_NAME` and
+  `AWS_REGION`, which every workflow puts in the job environment.
 - Third-party code in the workflows: `actions/checkout`,
   `opentofu/setup-opentofu` and `aws-actions/configure-aws-credentials`,
   each pinned to a commit SHA and updated by Dependabot (`.github/actions/*`
@@ -442,8 +447,8 @@ workstation:
   (`terragrunt run --all`), optionally with its account unit first, and
   writes one result line per unit to the job summary.
 - `scripts/ci/account-configured.sh` lets the workflows skip, with a
-  warning, an account whose `account_id` or region is still the placeholder,
-  as they skip an environment without a directory.
+  warning, an account whose GitHub variables are not set yet, as they skip
+  an environment without a directory.
 - `scripts/ci/smoke-test.sh` waits for the ECS services to be stable (the
   gate) and requests the domain through CloudFront (a warning only before
   the first release).

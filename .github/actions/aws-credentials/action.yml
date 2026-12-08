@@ -1,7 +1,8 @@
 # Signs the job in to an AWS account with GitHub OIDC (aws-actions/configure-aws-credentials): no AWS keys are stored
-# in GitHub. The role is <name>-ci-<role> in the account of live/<account>/account.hcl, in the region of
-# live/common.hcl. The job needs "permissions: id-token: write" and the GitHub environment the role trusts
-# (live/README.md). Run actions/checkout first.
+# in GitHub. The role is <PROJECT_NAME>-ci-<role> in the account <PREFIX>_ACCOUNT_ID of live/<prefix>-account, in
+# AWS_REGION: GitHub repository variables that the workflow puts in the job environment. The job needs
+# "permissions: id-token: write" and the GitHub environment the role trusts (live/README.md). Run actions/checkout
+# first.
 name: AWS credentials
 description: Assume the CI role of an account with GitHub OIDC
 
@@ -28,18 +29,12 @@ runs:
         ROLE: ${{ inputs.role }}
       run: |
         [[ "$ROLE" == plan || "$ROLE" == apply ]] || { echo "::error::role must be plan or apply" >&2; exit 1; }
-        hcl_string() { sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\"([^\"]*)\".*/\\1/p" "$2" | head -n 1; }
-        account_id=$(hcl_string account_id "$ACCOUNT_DIR/account.hcl")
-        name=$(hcl_string name live/common.hcl)
-        region=$(hcl_string region live/common.hcl)
-        [[ "$account_id" =~ ^[0-9]{12}$ && "$account_id" != 000000000000 ]] || {
-          echo "::error::set account_id in $ACCOUNT_DIR/account.hcl" >&2
-          exit 1
-        }
-        [[ "$region" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]$ ]] || { echo "::error::set region in live/common.hcl" >&2; exit 1; }
+        scripts/ci/account-configured.sh "$ACCOUNT_DIR" || { echo "::error::$ACCOUNT_DIR is not configured" >&2; exit 1; }
+        prefix=$(basename "$ACCOUNT_DIR" -account | tr '[:lower:]-' '[:upper:]_')
+        account_var="${prefix}_ACCOUNT_ID"
         {
-          echo "arn=arn:aws:iam::$account_id:role/$name-ci-$ROLE"
-          echo "region=$region"
+          echo "arn=arn:aws:iam::${!account_var}:role/$PROJECT_NAME-ci-$ROLE"
+          echo "region=$AWS_REGION"
         } >> "$GITHUB_OUTPUT"
 
     - name: Assume the role

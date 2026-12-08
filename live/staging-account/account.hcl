@@ -1,9 +1,6 @@
 # The staging AWS account: holds the developer and staging environments.
+# The account ID and the alert addresses come from <PREFIX>_ACCOUNT_ID and <PREFIX>_ALERT_EMAILS (live/root.hcl).
 locals {
-  # Replace with the 12-digit account ID. The generated AWS provider refuses
-  # every other account, so a run fails until this is set.
-  account_id = "000000000000"
-
   # One <name>-ci-plan and one <name>-ci-apply role serve all of them.
   environments = ["developer", "staging"]
 
@@ -28,7 +25,6 @@ locals {
     access_analyzer    = true
   }
 
-  # Monthly cost forecast alerts, in USD, and who receives them.
+  # Monthly cost forecast alerts, in USD. They go to <PREFIX>_ALERT_EMAILS (live/root.hcl).
   budget_limit_amount = 800
-  alert_emails        = ["admin@magenx.cloud"]
 }
