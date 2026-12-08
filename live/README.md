@@ -4,7 +4,6 @@ Terragrunt configuration: one directory per AWS account, one per environment.
 The plan is in [docs/MIGRATION_TERRAGRUNT_OPENTOFU.md](../docs/MIGRATION_TERRAGRUNT_OPENTOFU.md).
 
 ```text
-common.hcl                    region, resource prefix, GitHub repository
 root.hcl                      backend, state encryption, providers (included by every unit)
 staging-account/
   account.hcl                 account ID and account-wide settings
@@ -18,11 +17,16 @@ Tools: the versions in [`.tool-versions`](../.tool-versions) (`mise install`).
 
 ## Safety checks
 
-- `root.hcl` fails until `common.hcl` holds a real region.
-- The generated AWS provider sets `allowed_account_ids` to the account in
-  `account.hcl`. Until the placeholder `000000000000` is replaced, and with
-  another account's credentials, every run fails before it reads or changes
-  anything.
+- The installation's identity comes from environment variables, not files:
+  `AWS_REGION`, `PROJECT_NAME`, `GITHUB_REPOSITORY`, and per
+  `live/<prefix>-account` directory `<PREFIX>_ACCOUNT_ID` and
+  `<PREFIX>_ALERT_EMAILS` (for example `STAGING_ACCOUNT_ID`). In CI they are
+  GitHub repository variables; locally, load them from `.env`
+  ([`.env.example`](../.env.example)). `root.hcl` stops with a message naming
+  any that is missing or malformed.
+- The generated AWS provider sets `allowed_account_ids` to that account ID.
+  With another account's credentials every run fails before it reads or
+  changes anything.
 
 ## Bootstrap an account
 
@@ -30,8 +34,10 @@ Once per account, by an administrator, from a workstation. The CI roles do
 not exist yet. Run every command in `live/<account>/account`, signed in to
 that account (for example `export AWS_PROFILE=...`).
 
-1. Set `region` in `live/common.hcl`, and `account_id`, `alert_emails` and
-   `budget_limit_amount` in `live/<account>/account.hcl`.
+1. Load the variables of [`.env.example`](../.env.example) (`set -a; . ./.env;
+   set +a` from the repository root), set the same names as GitHub repository
+   variables for CI, and check `budget_limit_amount` in
+   `live/<account>/account.hcl`.
 2. Create the state bucket, the state key and the CI roles, with the state in
    a local file (`bootstrap.tfstate` in this directory, ignored by git):
 
@@ -83,8 +89,8 @@ The branch rules matter: anyone who can push a branch can write a workflow
 that names an environment. Only the branch rule keeps such a workflow out of
 `production-plan` and the apply environments.
 
-Role ARNs follow from the names: `arn:aws:iam::<account_id>:role/<name>-ci-plan`
-and `arn:aws:iam::<account_id>:role/<name>-ci-apply`. The `account` unit also
+Role ARNs follow from the variables: `arn:aws:iam::<PREFIX>_ACCOUNT_ID:role/<PROJECT_NAME>-ci-plan`
+and `arn:aws:iam::<PREFIX>_ACCOUNT_ID:role/<PROJECT_NAME>-ci-apply`. The `account` unit also
 outputs them.
 
 ## CI

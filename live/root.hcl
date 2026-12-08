@@ -15,13 +15,26 @@ terraform_binary              = "tofu"
 terragrunt_version_constraint = ">= 1.2.4, < 2.0.0"
 
 locals {
-  common  = read_terragrunt_config(find_in_parent_folders("common.hcl")).locals
-  account = read_terragrunt_config(find_in_parent_folders("account.hcl")).locals
+  account_file = find_in_parent_folders("account.hcl")
+  account      = read_terragrunt_config(local.account_file).locals
 
-  # Fails here, before any AWS call, while live/common.hcl still holds the placeholder.
-  region     = regex("^[a-z]{2}(?:-[a-z]+)+-[0-9]+$", local.common.region)
-  name       = local.common.name
-  account_id = local.account.account_id
+  # The identity of this installation comes from environment variables: GitHub repository variables in CI (the
+  # workflows pass them on), exported or loaded from .env locally (see .env.example). live/<prefix>-account reads
+  # <PREFIX>_ACCOUNT_ID and <PREFIX>_ALERT_EMAILS, for example STAGING_ACCOUNT_ID for live/staging-account.
+  account_vars   = upper(replace(trimsuffix(basename(dirname(local.account_file)), "-account"), "-", "_"))
+  region_raw     = get_env("AWS_REGION", "")
+  name_raw       = get_env("PROJECT_NAME", "")
+  repository_raw = get_env("GITHUB_REPOSITORY", "")
+  account_id_raw = get_env("${local.account_vars}_ACCOUNT_ID", "")
+  emails_raw     = [for email in split(",", get_env("${local.account_vars}_ALERT_EMAILS", "")) : trimspace(email) if trimspace(email) != ""]
+
+  # A missing or malformed value fails here, before any AWS call. A conditional reports only the errors of the branch
+  # it takes, and file() of the message puts the variable's name in the error.
+  region            = can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]+$", local.region_raw)) ? local.region_raw : file("Set AWS_REGION to the region of every account, for example eu-west-1")
+  name              = can(regex("^[a-z][a-z0-9-]{1,30}[a-z0-9]$", local.name_raw)) ? local.name_raw : file("Set PROJECT_NAME to 3 to 32 lowercase letters, digits or hyphens, for example magenx")
+  github_repository = can(regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", local.repository_raw)) ? local.repository_raw : file("Set GITHUB_REPOSITORY to owner/name of this repository")
+  account_id        = can(regex("^[0-9]{12}$", local.account_id_raw)) ? local.account_id_raw : file("Set ${local.account_vars}_ACCOUNT_ID to the 12-digit ID of the AWS account in ${dirname(local.account_file)}")
+  alert_emails      = length(local.emails_raw) > 0 ? local.emails_raw : file("Set ${local.account_vars}_ALERT_EMAILS to comma-separated addresses for the alerts of ${dirname(local.account_file)}")
 
   unit         = basename(get_terragrunt_dir())
   config_file  = find_in_parent_folders("config.yaml", "")
@@ -44,7 +57,7 @@ locals {
 
   default_tags = {
     ManagedBy   = "OpenTofu"
-    Repository  = local.common.github_repository
+    Repository  = local.github_repository
     Project     = local.project
     Environment = local.environment
     Unit        = local.unit

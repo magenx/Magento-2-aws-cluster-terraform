@@ -1,8 +1,7 @@
 # Merges to module: apply developer, smoke-test it, then apply staging the same way. production is planned with the
 # read-only role, and applied after a reviewer approves the production GitHub environment.
 # Each environment job runs in the GitHub environment its CI role trusts (see live/README.md). An environment
-# without a live/<account>/<environment> directory, or whose account still holds the placeholder account_id or region,
-# is skipped.
+# without a live/<account>/<environment> directory, or whose account has no GitHub variables yet, is skipped.
 name: Deploy
 
 on:
@@ -13,6 +12,16 @@ on:
 
 permissions:
   contents: read
+
+# The identity of this installation: GitHub repository variables (Settings, Secrets and variables, Actions,
+# Variables). live/root.hcl and the scripts read them; an account without them is skipped. See .env.example.
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  PROJECT_NAME: ${{ vars.PROJECT_NAME }}
+  STAGING_ACCOUNT_ID: ${{ vars.STAGING_ACCOUNT_ID }}
+  STAGING_ALERT_EMAILS: ${{ vars.STAGING_ALERT_EMAILS }}
+  PRODUCTION_ACCOUNT_ID: ${{ vars.PRODUCTION_ACCOUNT_ID }}
+  PRODUCTION_ALERT_EMAILS: ${{ vars.PRODUCTION_ALERT_EMAILS }}
 
 # One run at a time: applies never overlap, and a newer merge waits instead of cancelling an apply.
 concurrency:

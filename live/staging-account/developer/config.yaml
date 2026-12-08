@@ -21,14 +21,12 @@ aliases:
 ses:
   smtp_user: true
 
+# Alert topics. Each mails the account's <PREFIX>_ALERT_EMAILS (GitHub variable),
+# unless it lists its own addresses under email.
 sns:
   topic:
-    devops:
-      email:
-        - "admin@magenx.cloud"
-    security:
-      email:
-        - "admin@magenx.cloud"
+    devops: {}
+    security: {}
 
 vpc:
   cidr_block: "10.0.0.0/16"

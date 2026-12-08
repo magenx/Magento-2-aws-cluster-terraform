@@ -21,3 +21,4 @@ terraform.rc
 .env
 .env.*
 .DS_Store
+!.env.example
